@@ -28,7 +28,9 @@
 //! - for an object literal, a read or write of a property the literal
 //!   itself sets: an own data property, so no getter or setter runs;
 //! - for an array, an element read or write with a number index (an index
-//!   never reaches the prototype), `length`, and `push`;
+//!   never reaches the prototype), `length`, and the built-in methods in
+//!   `ARRAY_IN_PLACE` (an array's built-in methods come before anything a
+//!   program adds to `Array.prototype`, so these run the runtime's code);
 //! - a call to a known function that only accesses that argument in place
 //!   (it borrows it): see `Borrows`.
 //!
@@ -68,6 +70,17 @@ fn load(op: &IrOp) -> Option<(Place, ValueId)> {
         _ => None,
     }
 }
+
+/// Built-in array methods that neither keep the array nor return it.
+const ARRAY_IN_PLACE: &[&str] = &[
+    "push",
+    "pop",
+    "at",
+    "indexOf",
+    "lastIndexOf",
+    "includes",
+    "join",
+];
 
 /// One access in place to a tracked value.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -190,6 +203,14 @@ fn accesses(
             } else {
                 vec![]
             }
+        }
+        IrOp::CallMethod(_, recv, name, args)
+            if h(recv) && ARRAY_IN_PLACE.contains(&name.as_str()) =>
+        {
+            if args.iter().any(h) {
+                return None;
+            }
+            vec![Access::Index]
         }
         IrOp::Call(_, callee, args) if args.iter().any(h) => {
             let summary = facts.functions.get(callee).and_then(|f| borrows.get(f))?;
@@ -561,6 +582,39 @@ mod tests {
         let mut f = func(ops, Terminator::Return(Some(v(7))));
         free_dead_objects(&mut f);
         assert!(freed(&f));
+    }
+
+    #[test]
+    fn frees_an_array_filled_by_its_push_method() {
+        let ops = vec![
+            IrOp::Const(v(1), Literal::Number(0.0)),
+            IrOp::NewArray(v(5)),
+            IrOp::CallMethod(v(6), v(5), "push".to_string(), vec![v(1)]),
+            IrOp::CallMethod(v(7), v(5), "join".to_string(), vec![]),
+        ];
+        let mut f = func(ops, Terminator::Return(Some(v(7))));
+        free_dead_objects(&mut f);
+        assert!(freed(&f));
+    }
+
+    #[test]
+    fn keeps_an_array_whose_method_returns_it() {
+        let ops = vec![
+            IrOp::NewArray(v(5)),
+            IrOp::CallMethod(v(6), v(5), "reverse".to_string(), vec![]),
+        ];
+        let mut f = func(ops, Terminator::Return(Some(v(6))));
+        free_dead_objects(&mut f);
+        assert!(!freed(&f));
+    }
+
+    #[test]
+    fn keeps_an_object_whose_method_is_called() {
+        let mut ops = literal(5);
+        ops.push(IrOp::CallMethod(v(6), v(5), "push".to_string(), vec![]));
+        let mut f = func(ops, Terminator::Return(None));
+        free_dead_objects(&mut f);
+        assert!(!freed(&f));
     }
 
     #[test]
