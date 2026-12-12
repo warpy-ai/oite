@@ -27,7 +27,7 @@ Tracking issue for the full gap list: [#136](https://github.com/warpy-ai/oite/is
 | SSA IR + optimizations                    | Working; refuses what the native backends cannot run                                     |
 | VM interpreter (debugging)                | Same features as the native backends, plus its own `require`, `fs`, `JSON`, `fetch`, `process` and `ByteStream` globals |
 | Static type checking                      | Annotations are checked: warnings on a run or build, errors from `oitec check`, run-time checks with `--strict-types` ([Types](types.md)). Generic calls are not checked ([#190](https://github.com/warpy-ai/oite/issues/190)) |
-| Memory reclamation                        | Partial: JIT and AOT free an object literal that never leaves its block; everything else, and everything on the VM, is never freed ([#123](https://github.com/warpy-ai/oite/issues/123)) |
+| Memory reclamation                        | Partial: JIT and AOT free an object literal or array that never leaves its block (or is only lent to a function that reads it); everything else, and everything on the VM, is never freed ([#123](https://github.com/warpy-ai/oite/issues/123)) |
 | Self-hosting compiler                     | Partial: cannot compile its own source yet ([#131](https://github.com/warpy-ai/oite/issues/131))                                        |
 | Source positions in diagnostics           | Syntax, compile and borrow errors: `file:line:col`, the source line and a caret; a use after a move also shows where the value was moved |
 | Stack traces                              | Uncaught errors and unhandled rejections print `at f (file:line:col)` frames, the same on every backend (up to 10, as in V8) |

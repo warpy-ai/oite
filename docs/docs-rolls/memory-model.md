@@ -27,14 +27,17 @@ covers one case (below). Everything else lives until the program exits.
 - Assigning a value, or passing it to a function, copies the word. For a
   heap value, both names then point at the same object. No object is
   cloned.
-- On the JIT and AOT backends, an object literal that never leaves the
-  block that made it is freed at the end of that block: it is read and
-  written only through the properties the literal itself sets, and kept
-  only in variables that no other block names. A loop that makes a
-  temporary object on each iteration then runs in constant memory. Any
-  other use (passing the object to a function, storing it in another
-  object, an array or a closure, returning it) keeps it until the program
-  exits. Freeing an object does not free its property values.
+- On the JIT and AOT backends, an object literal or an array that never
+  leaves the block that made it is freed at the end of that block. It may
+  be read and written in place (an object through the properties the
+  literal itself sets; an array by number index, `length` and `push`),
+  kept in variables that no other block names, and lent to a function
+  that only reads or writes it in place in the same way. A loop that
+  makes a temporary object or array on each iteration then runs in
+  constant memory. Any other use (storing it in another object, an array
+  or a closure, returning it, passing it to a function that may keep it)
+  keeps it until the program exits. Freeing does not free the values
+  inside.
 - The VM frees nothing.
   ([#123](https://github.com/warpy-ai/oite/issues/123)).
 
