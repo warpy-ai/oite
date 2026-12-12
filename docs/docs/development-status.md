@@ -27,7 +27,7 @@ Tracking issue for the full gap list: [#136](https://github.com/warpy-ai/oite/is
 | SSA IR + optimizations                    | Working; refuses what the native backends cannot run                                     |
 | VM interpreter (debugging)                | Same features as the native backends, plus its own `require`, `fs`, `JSON`, `fetch`, `process` and `ByteStream` globals |
 | Static type checking                      | Annotations are checked: warnings on a run or build, errors from `oitec check`, run-time checks with `--strict-types` ([Types](types.md)). Generic calls are not checked ([#190](https://github.com/warpy-ai/oite/issues/190)) |
-| Memory reclamation                        | Not implemented: nothing is ever freed ([#123](https://github.com/warpy-ai/oite/issues/123))                                            |
+| Memory reclamation                        | Partial: JIT and AOT free an object literal that never leaves its block; everything else, and everything on the VM, is never freed ([#123](https://github.com/warpy-ai/oite/issues/123)) |
 | Self-hosting compiler                     | Partial: cannot compile its own source yet ([#131](https://github.com/warpy-ai/oite/issues/131))                                        |
 | Source positions in diagnostics           | Syntax, compile and borrow errors: `file:line:col`, the source line and a caret; a use after a move also shows where the value was moved |
 | Stack traces                              | Uncaught errors and unhandled rejections print `at f (file:line:col)` frames, the same on every backend (up to 10, as in V8) |
@@ -112,7 +112,7 @@ yet. Closing the gap between the two right-hand columns is the main work.
 | Uncaught exceptions                        | `Uncaught TypeError: ...` and its stack trace on stderr, exit 1 | Same   |
 | String `length`, indexing, `for...of`      | Counts Unicode scalar values: `"😀".length` is 1, JavaScript's is 2 ([Strings](ecmascript-conformance.md#4-strings-count-characters-not-utf-16-code-units)) | Same                              |
 | Type annotations                           | Checked, as warnings; `oitec check` reports errors; `--strict-types` makes them errors and checks values at run time ([Types](types.md)); generic calls are not checked ([#190](https://github.com/warpy-ai/oite/issues/190)) | -                                 |
-| Ownership / borrow checking                | A use after a move is a compile error, in top-level code only; nothing is copied or freed ([Memory model](/rolls/memory-model)) | -                          |
+| Ownership / borrow checking                | A use after a move is a compile error, in top-level code only; nothing is copied; see the [Memory model](/rolls/memory-model) for what is freed | -                          |
 
 ### Compilers
 

@@ -21,6 +21,10 @@ const HUGE_PAGE: usize = 2 * 1024 * 1024;
 /// The size of a heap chunk.
 const CHUNK_SIZE: usize = 4 * HUGE_PAGE;
 
+/// Freed blocks are kept per size, in 8-byte steps, up to this many bytes;
+/// a larger freed block is not reused (#123).
+const FREE_LIST_MAX: usize = 512;
+
 /// Property slots stored in an object itself when its allocation site
 /// gives no better number; the rest go to `overflow`.
 pub const INLINE_SLOTS: usize = 4;
@@ -312,6 +316,12 @@ pub struct NativeHeap {
     chunks: std::cell::RefCell<Vec<(*mut u8, usize)>>,
     /// Total bytes allocated (for stats).
     total_allocated: Cell<usize>,
+    /// Freed blocks, by size: `free_lists[n]` is the first free block of
+    /// `8 * n` bytes, 0 when there is none. A free block's first word is
+    /// the next free block of its size. Oite has no garbage collector: a
+    /// block gets here only from `free`, which the compiler emits where
+    /// it proved nothing else holds the object.
+    free_lists: Box<[Cell<usize>]>,
     /// Configuration.
     config: HeapConfig,
 }
@@ -339,6 +349,7 @@ impl NativeHeap {
             young_end: std::cell::Cell::new(young_end),
             chunks: std::cell::RefCell::new(vec![(young_start, config.young_size)]),
             total_allocated: Cell::new(0),
+            free_lists: (0..=FREE_LIST_MAX / 8).map(|_| Cell::new(0)).collect(),
             config,
         }
     }
@@ -367,13 +378,22 @@ impl NativeHeap {
 
     /// Allocate memory for an object of the given size.
     ///
-    /// When the current chunk is full, a new chunk is added. Nothing is
-    /// reclaimed yet (#123), so memory grows with every allocation, but an
-    /// allocation never fails short of the system running out of memory.
+    /// A block freed earlier with the same size is reused first. Otherwise
+    /// the block comes from the current chunk; when it is full, a new chunk
+    /// is added, so an allocation never fails short of the system running
+    /// out of memory.
     #[inline]
     pub fn alloc(&self, size: usize) -> Option<HeapPtr> {
         let total_size = ObjectHeader::SIZE + size;
         let aligned_size = (total_size + 7) & !7; // 8-byte alignment
+
+        if let Some(list) = self.free_lists.get(aligned_size / 8) {
+            let head = list.get();
+            if head != 0 {
+                list.set(unsafe { *(head as *const usize) });
+                return Some(HeapPtr::from_usize(head));
+            }
+        }
 
         let current = self.young_ptr.get();
         let mut start = current;
@@ -389,6 +409,20 @@ impl NativeHeap {
         self.total_allocated
             .set(self.total_allocated.get() + aligned_size);
         Some(HeapPtr::from_usize(start))
+    }
+
+    /// Give back the block at `ptr`, which `alloc` returned for `size`
+    /// bytes of data. Nothing may use it afterwards.
+    ///
+    /// # Safety
+    /// `ptr` must be a live block from this heap that nothing refers to.
+    #[inline]
+    pub unsafe fn free(&self, ptr: HeapPtr, size: usize) {
+        let aligned_size = (ObjectHeader::SIZE + size + 7) & !7;
+        if let Some(list) = self.free_lists.get(aligned_size / 8) {
+            unsafe { *(ptr.as_ptr() as *mut usize) = list.get() };
+            list.set(ptr.as_usize());
+        }
     }
 
     /// Allocate and initialize a string.
@@ -534,6 +568,9 @@ impl NativeHeap {
         self.young_end.set(unsafe { first.add(size) });
         self.young_ptr.set(first as usize);
         self.total_allocated.set(0);
+        for list in self.free_lists.iter() {
+            list.set(0);
+        }
     }
 }
 
