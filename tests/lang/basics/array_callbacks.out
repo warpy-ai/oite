@@ -1,0 +1,28 @@
+[ 2, 4, 6, 8, 10 ]
+[ 6, 8, 10, 12, 14 ]
+[ 1, 3, 5 ]
+15
+115
+54321
+a0b1c2
+true false
+true false
+3 undefined
+2 -1
+3 2
+[ 1, 10, 2, 20, 3, 30 ]
+[ 1, 2, [ 3, [ 4 ] ] ]
+[ 1, 2, 3, [ 4 ] ]
+[ 0, 2, 6, 12, 20 ]
+50
+[ 3, 6, 9, 12, 15 ]
+[ 1, 10, 100, 25, 9 ]
+[ 1, 9, 10, 25, 100 ]
+[ 'apple', 'fig', 'pear' ]
+[ 1, 3, undefined ]
+bdac
+true
+[] [] false true
+true Reduce of empty array with no initial value
+true number 5 is not a function
+true false

@@ -1,0 +1,277 @@
+// The array methods that take a callback, and `sort`.
+//
+// Compiled into oitec and run before every program, on every backend,
+// after std/core/error.ot. The other array methods are built into the
+// runtime; an array finds these on Array.prototype, like methods a
+// program adds there itself. They follow the ECMAScript algorithms for
+// dense arrays: the length is read once, before the first call, and the
+// callback gets (element, index, array).
+
+Array.isArray = function (value) {
+  return __intrinsic_is_array(value);
+};
+
+function __arrayCallable(f) {
+  if (typeof f === "function") {
+    return;
+  }
+  // Node's wording: `number 5 is not a function`.
+  let shown = "" + f;
+  if (typeof f === "string") {
+    shown = 'string "' + f + '"';
+  } else if (typeof f === "number" || typeof f === "boolean") {
+    shown = typeof f + " " + f;
+  } else if (typeof f === "object" && f !== null) {
+    shown = "#<Object>";
+  }
+  throw new TypeError(shown + " is not a function");
+}
+
+function __arrayCall(f, thisArg, element, index, array) {
+  if (thisArg === undefined) {
+    return f(element, index, array);
+  }
+  return f.call(thisArg, element, index, array);
+}
+
+Array.prototype.forEach = function (f, thisArg) {
+  __arrayCallable(f);
+  const len = this.length;
+  for (let i = 0; i < len; i++) {
+    __arrayCall(f, thisArg, this[i], i, this);
+  }
+};
+
+Array.prototype.map = function (f, thisArg) {
+  __arrayCallable(f);
+  const len = this.length;
+  const out = [];
+  for (let i = 0; i < len; i++) {
+    out.push(__arrayCall(f, thisArg, this[i], i, this));
+  }
+  return out;
+};
+
+Array.prototype.filter = function (f, thisArg) {
+  __arrayCallable(f);
+  const len = this.length;
+  const out = [];
+  for (let i = 0; i < len; i++) {
+    const element = this[i];
+    if (__arrayCall(f, thisArg, element, i, this)) {
+      out.push(element);
+    }
+  }
+  return out;
+};
+
+Array.prototype.reduce = function (f, ...initial) {
+  __arrayCallable(f);
+  const len = this.length;
+  let i = 0;
+  let acc;
+  if (initial.length > 0) {
+    acc = initial[0];
+  } else {
+    if (len === 0) {
+      throw new TypeError("Reduce of empty array with no initial value");
+    }
+    acc = this[0];
+    i = 1;
+  }
+  for (; i < len; i++) {
+    acc = f(acc, this[i], i, this);
+  }
+  return acc;
+};
+
+Array.prototype.reduceRight = function (f, ...initial) {
+  __arrayCallable(f);
+  let i = this.length - 1;
+  let acc;
+  if (initial.length > 0) {
+    acc = initial[0];
+  } else {
+    if (i < 0) {
+      throw new TypeError("Reduce of empty array with no initial value");
+    }
+    acc = this[i];
+    i = i - 1;
+  }
+  for (; i >= 0; i--) {
+    acc = f(acc, this[i], i, this);
+  }
+  return acc;
+};
+
+Array.prototype.some = function (f, thisArg) {
+  __arrayCallable(f);
+  const len = this.length;
+  for (let i = 0; i < len; i++) {
+    if (__arrayCall(f, thisArg, this[i], i, this)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+Array.prototype.every = function (f, thisArg) {
+  __arrayCallable(f);
+  const len = this.length;
+  for (let i = 0; i < len; i++) {
+    if (!__arrayCall(f, thisArg, this[i], i, this)) {
+      return false;
+    }
+  }
+  return true;
+};
+
+Array.prototype.find = function (f, thisArg) {
+  __arrayCallable(f);
+  const len = this.length;
+  for (let i = 0; i < len; i++) {
+    const element = this[i];
+    if (__arrayCall(f, thisArg, element, i, this)) {
+      return element;
+    }
+  }
+  return undefined;
+};
+
+Array.prototype.findIndex = function (f, thisArg) {
+  __arrayCallable(f);
+  const len = this.length;
+  for (let i = 0; i < len; i++) {
+    if (__arrayCall(f, thisArg, this[i], i, this)) {
+      return i;
+    }
+  }
+  return -1;
+};
+
+Array.prototype.findLast = function (f, thisArg) {
+  __arrayCallable(f);
+  for (let i = this.length - 1; i >= 0; i--) {
+    const element = this[i];
+    if (__arrayCall(f, thisArg, element, i, this)) {
+      return element;
+    }
+  }
+  return undefined;
+};
+
+Array.prototype.findLastIndex = function (f, thisArg) {
+  __arrayCallable(f);
+  for (let i = this.length - 1; i >= 0; i--) {
+    if (__arrayCall(f, thisArg, this[i], i, this)) {
+      return i;
+    }
+  }
+  return -1;
+};
+
+Array.prototype.flatMap = function (f, thisArg) {
+  __arrayCallable(f);
+  const len = this.length;
+  const out = [];
+  for (let i = 0; i < len; i++) {
+    const r = __arrayCall(f, thisArg, this[i], i, this);
+    if (__intrinsic_is_array(r)) {
+      for (let j = 0; j < r.length; j++) {
+        out.push(r[j]);
+      }
+    } else {
+      out.push(r);
+    }
+  }
+  return out;
+};
+
+function __arrayFlatInto(out, array, depth) {
+  for (let i = 0; i < array.length; i++) {
+    const element = array[i];
+    if (depth > 0 && __intrinsic_is_array(element)) {
+      __arrayFlatInto(out, element, depth - 1);
+    } else {
+      out.push(element);
+    }
+  }
+}
+
+Array.prototype.flat = function (depth) {
+  const out = [];
+  __arrayFlatInto(out, this, depth === undefined ? 1 : depth);
+  return out;
+};
+
+// `sort`: stable (a merge sort), as ECMAScript requires. Without a
+// comparator, elements compare as strings, and `undefined` goes last.
+function __arrayCompare(compare, a, b) {
+  if (a === undefined) {
+    return b === undefined ? 0 : 1;
+  }
+  if (b === undefined) {
+    return -1;
+  }
+  if (compare !== undefined) {
+    return compare(a, b);
+  }
+  const x = "" + a;
+  const y = "" + b;
+  if (x < y) {
+    return -1;
+  }
+  if (y < x) {
+    return 1;
+  }
+  return 0;
+}
+
+function __arrayMergeSort(items, scratch, lo, hi, compare) {
+  if (hi - lo < 2) {
+    return;
+  }
+  const mid = lo + Math.floor((hi - lo) / 2);
+  __arrayMergeSort(items, scratch, lo, mid, compare);
+  __arrayMergeSort(items, scratch, mid, hi, compare);
+  let i = lo;
+  let j = mid;
+  let k = lo;
+  while (i < mid && j < hi) {
+    // `<= 0` takes from the left on ties: stable.
+    if (__arrayCompare(compare, items[i], items[j]) <= 0) {
+      scratch[k] = items[i];
+      i++;
+    } else {
+      scratch[k] = items[j];
+      j++;
+    }
+    k++;
+  }
+  while (i < mid) {
+    scratch[k] = items[i];
+    i++;
+    k++;
+  }
+  while (j < hi) {
+    scratch[k] = items[j];
+    j++;
+    k++;
+  }
+  for (let m = lo; m < hi; m++) {
+    items[m] = scratch[m];
+  }
+}
+
+Array.prototype.sort = function (compare) {
+  if (compare !== undefined) {
+    __arrayCallable(compare);
+  }
+  const len = this.length;
+  const scratch = [];
+  for (let i = 0; i < len; i++) {
+    scratch.push(undefined);
+  }
+  __arrayMergeSort(this, scratch, 0, len, compare);
+  return this;
+};
