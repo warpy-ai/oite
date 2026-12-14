@@ -15,6 +15,7 @@ pub(super) fn runtime_symbol(name: &str) -> Option<*const u8> {
     syms!(
         ot_alloc_object,
         ot_alloc_object_sized,
+        ot_free_object,
         ot_alloc_literal,
         ot_alloc_array,
         ot_alloc_string,

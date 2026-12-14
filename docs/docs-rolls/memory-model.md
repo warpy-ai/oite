@@ -15,7 +15,9 @@ is open in [#135](https://github.com/warpy-ai/oite/issues/135).
 At run time, assigning an object shares it, as in JavaScript, and
 nothing is copied. A compile-time check, the move check, rejects some
 programs that use a variable after its value was assigned to another
-variable. Nothing is freed.
+variable. There is no garbage collector: the native backends free an
+object only where the compiler proved nothing else holds it, which today
+covers one case (below). Everything else lives until the program exits.
 
 ## Values at run time
 
@@ -25,7 +27,18 @@ variable. Nothing is freed.
 - Assigning a value, or passing it to a function, copies the word. For a
   heap value, both names then point at the same object. No object is
   cloned.
-- Memory is never freed
+- On the JIT and AOT backends, an object literal or an array that never
+  leaves the block that made it is freed at the end of that block. It may
+  be read and written in place (an object through the properties the
+  literal itself sets; an array by number index, `length` and `push`),
+  kept in variables that no other block names, and lent to a function
+  that only reads or writes it in place in the same way. A loop that
+  makes a temporary object or array on each iteration then runs in
+  constant memory. Any other use (storing it in another object, an array
+  or a closure, returning it, passing it to a function that may keep it)
+  keeps it until the program exits. Freeing does not free the values
+  inside.
+- The VM frees nothing.
   ([#123](https://github.com/warpy-ai/oite/issues/123)).
 
 So in a function, where the move check does not run, this prints
@@ -119,7 +132,8 @@ copy-by-default mode for `.js` files.
   `MutRef<T>` parse as type names and have no effect.
 - **Lifetimes.** `<'a>` is a syntax error.
   [Lifetimes](/lifetimes) is a design, not a feature.
-- **Freeing memory**
-  ([#123](https://github.com/warpy-ai/oite/issues/123)).
+- **Freeing memory**, beyond the one case above, and on the VM
+  ([#123](https://github.com/warpy-ai/oite/issues/123)). The planned model
+  is in [Ownership design](ownership-design.md).
 - **The move check inside functions**, and in the statements listed under
   "Code that it checks".

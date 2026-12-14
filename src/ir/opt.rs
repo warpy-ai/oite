@@ -66,6 +66,7 @@ fn has_side_effects(op: &IrOp) -> bool {
             op,
             IrOp::StoreLocal(_, _)
                 | IrOp::StoreGlobal(_, _)
+                | IrOp::FreeObject(_)
                 | IrOp::SetProp(_, _, _)
                 | IrOp::SetElement(_, _, _)
                 | IrOp::ArrayPush(_, _)
@@ -531,6 +532,7 @@ fn replace_uses_in_op(op: &mut IrOp, copies: &HashMap<ValueId, ValueId>) {
         | IrOp::BorrowMut(_, a)
         | IrOp::Deref(_, a)
         | IrOp::EndBorrow(a)
+        | IrOp::FreeObject(a)
         | IrOp::Move(_, a)
         | IrOp::Clone(_, a)
         | IrOp::StructGetField(_, a, _)
@@ -797,6 +799,8 @@ pub fn optimize_module(module: &mut IrModule) {
     for func in &mut module.functions {
         optimize_function(func);
     }
+    // Last: the frees it inserts must see the final ops.
+    super::ownership::free_dead_objects_module(module);
 }
 
 /// `Math.f(args)` as one `MathCall`, which native code computes inline,

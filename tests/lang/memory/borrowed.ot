@@ -1,0 +1,64 @@
+// backends: vm jit aot
+// Arrays and objects lent to functions (#123). The compiler frees a
+// temporary a function only reads; every other case must keep it.
+
+// Freed: a temporary array read by index.
+let total = 0;
+for (let i = 0; i < 1000; i++) {
+  let a = [i, i + 1];
+  a.push(i + 2);
+  total = total + a[0] + a[2] + a.length;
+}
+console.log(total);
+
+// Freed: lent to a function that reads its own fields.
+function dist(p) { return p.x * p.x + p.y * p.y; }
+let d = 0;
+for (let i = 0; i < 100; i++) {
+  d = d + dist({ x: i, y: 1 });
+}
+console.log(d);
+
+// Kept: the function returns it.
+function same(p) { return p; }
+let back = null;
+for (let i = 0; i < 3; i++) {
+  back = same({ x: i });
+}
+console.log(back.x);
+
+// Kept: the function stores it.
+const stash = [];
+function remember(p) { stash.push(p); return p.x; }
+for (let i = 0; i < 3; i++) {
+  remember({ x: i });
+}
+console.log(stash.length, stash[2].x);
+
+// Kept: the function captures it.
+let later = null;
+function capture(p) { later = () => p.x; return 0; }
+for (let i = 0; i < 3; i++) {
+  capture({ x: i + 50 });
+}
+console.log(later());
+
+// Kept: the function reads a field the literal does not set.
+function other(p) { return p.missing; }
+console.log(other({ x: 1 }));
+
+// Kept: an array stored in another array.
+const grid = [];
+for (let i = 0; i < 3; i++) {
+  let row = [i, i * 2];
+  grid.push(row);
+}
+console.log(grid[2][1]);
+
+// Kept: the function passes it on.
+function inner(p) { stash.push(p); return 0; }
+function outer(p) { return inner(p); }
+for (let i = 0; i < 2; i++) {
+  outer({ x: 99 });
+}
+console.log(stash.length, stash[stash.length - 1].x);

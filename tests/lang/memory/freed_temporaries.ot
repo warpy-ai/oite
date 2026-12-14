@@ -1,0 +1,83 @@
+// backends: vm jit aot
+// Objects the compiler frees (#123) and objects it must keep: each line's
+// result is the same whether or not a temporary was freed.
+
+// Freed each iteration: read only through its own fields.
+let sum = 0;
+for (let i = 0; i < 1000; i++) {
+  let p = { x: i, y: 2 * i };
+  sum = sum + p.x + p.y;
+}
+console.log(sum);
+
+// Kept: the last one is read after the loop.
+let last = { x: -1 };
+for (let i = 0; i < 3; i++) {
+  last = { x: i };
+}
+console.log(last.x);
+
+// Kept: stored in an array.
+const kept = [];
+for (let i = 0; i < 3; i++) {
+  let o = { v: i };
+  kept.push(o);
+}
+console.log(kept[0].v, kept[1].v, kept[2].v);
+
+// Kept: captured by a closure.
+const readers = [];
+for (let i = 0; i < 3; i++) {
+  let o = { v: i * 10 };
+  readers.push(() => o.v);
+}
+console.log(readers[0](), readers[1](), readers[2]());
+
+// Kept: stored in another object that lives on.
+const holder = { inner: null };
+for (let i = 0; i < 3; i++) {
+  let o = { v: i + 100 };
+  holder.inner = o;
+}
+console.log(holder.inner.v);
+
+// Kept: passed to a function that keeps it.
+let saved = null;
+function keep(o) { saved = o; }
+for (let i = 0; i < 3; i++) {
+  let o = { v: i + 200 };
+  keep(o);
+}
+console.log(saved.v);
+
+// Kept: returned.
+function make(i) {
+  let o = { v: i };
+  return o;
+}
+console.log(make(7).v);
+
+// Freed in a function, reassigned and read in the same block.
+function churn(n) {
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    let a = { k: i };
+    let b = { k: a.k + 1 };
+    total = total + a.k + b.k;
+  }
+  return total;
+}
+console.log(churn(100));
+
+// A getter on the prototype chain is not an own field: kept.
+let seen = null;
+class Base {
+  get extra() { seen = this; return 1; }
+}
+const proto = new Base();
+for (let i = 0; i < 2; i++) {
+  let o = { v: i };
+  o.__proto__ = proto;
+  o.extra;
+}
+console.log(seen.v);

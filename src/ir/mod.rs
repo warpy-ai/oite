@@ -16,6 +16,7 @@ pub mod alloc_hints;
 pub mod format;
 pub mod lower;
 pub mod opt;
+pub mod ownership;
 pub mod stubs;
 pub mod typecheck;
 pub mod verify;
@@ -639,6 +640,9 @@ pub enum IrOp {
     DerefStore(ValueId, ValueId),
     /// End a borrow's lifetime (for borrow checker)
     EndBorrow(ValueId),
+    /// Free an object that nothing else holds (`ir::ownership`): the
+    /// value must be an object `NewObject` made, never used afterwards.
+    FreeObject(ValueId),
 
     // === Struct Operations ===
     /// Create new struct: dst = StructType {}
@@ -836,6 +840,7 @@ impl IrOp {
             // Borrow operations without dest
             | IrOp::DerefStore(_, _)
             | IrOp::EndBorrow(_)
+            | IrOp::FreeObject(_)
             // Struct operations without dest
             | IrOp::StructSetField(_, _, _)
             | IrOp::StructSetFieldNamed(_, _, _)
@@ -896,6 +901,7 @@ impl IrOp {
             | IrOp::BorrowMut(_, a)
             | IrOp::Deref(_, a)
             | IrOp::EndBorrow(a)
+            | IrOp::FreeObject(a)
             // Move operations
             | IrOp::Move(_, a)
             | IrOp::Clone(_, a) => vec![*a],
@@ -1598,6 +1604,7 @@ impl fmt::Display for IrOp {
             IrOp::Deref(d, s) => write!(f, "{} = deref {}", d, s),
             IrOp::DerefStore(dst, val) => write!(f, "deref.store {}, {}", dst, val),
             IrOp::EndBorrow(v) => write!(f, "end.borrow {}", v),
+            IrOp::FreeObject(v) => write!(f, "free.object {}", v),
             // Struct operations
             IrOp::StructNew(d, id) => write!(f, "{} = struct.new {}", d, id),
             IrOp::StructGetField(d, src, field) => {

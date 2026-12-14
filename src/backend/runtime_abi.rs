@@ -21,6 +21,7 @@ pub const RUNTIME: &[(&str, bool, &[Ty])] = {
     &[
         ("ot_alloc_object", true, &[]),
         ("ot_alloc_object_sized", true, &[Len]),
+        ("ot_free_object", false, &[Val]),
         ("ot_alloc_literal", true, &[Ptr]),
         ("ot_alloc_array", true, &[Len]),
         ("ot_alloc_string", true, &[Ptr, Len]),
