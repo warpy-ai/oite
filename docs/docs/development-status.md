@@ -71,7 +71,7 @@ yet. Closing the gap between the two right-hand columns is the main work.
 | Methods on object literals (`this`)        | Covered                              | Covered                           |
 | String methods (`slice`, `split`, `trim`, `indexOf`, `padStart`, ...) | Covered   | Covered (shared implementation)   |
 | Array methods (`splice`, `join`, `indexOf`, `concat`, `shift`, ...)   | Covered   | Covered (shared implementation)   |
-| Callback methods (`map`, `filter`, `forEach`, `reduce`) | Not built in: the prelude attaches `@rolls/array`'s functions to `Array.prototype` (`tests/core_rolls/`); none with `--no-std` | Same |
+| Callback methods (`forEach`, `map`, `filter`, `reduce`, `reduceRight`, `some`, `every`, `find`, `findIndex`, `findLast`, `findLastIndex`, `flat`, `flatMap`), `sort` (stable; string order without a comparator), `Array.isArray` | Covered (`std/core/array.ot`, run before every program; the `@rolls/std` prelude may replace them) | Covered (same code, compiled in) |
 | Array methods added to `Array.prototype`   | Covered                              | Covered                           |
 | Built-in methods as values (`const trim = s.trim`, `trim.call(t)`, `arr.push.apply(arr, xs)`, `Array.prototype.push`, `String.prototype.trim`) | Covered | Covered (same implementation) |
 | Functions as objects (`f.x = 1`, `Object.keys(f)`, `f.name`, `f.length`, `F.prototype`, `f.bind(this, ...args)`) | Covered | Covered |

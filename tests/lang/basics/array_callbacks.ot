@@ -1,0 +1,77 @@
+// backends: vm jit aot
+// The array methods that take a callback, and sort (std/core/array.ot).
+// Checked against Node.
+const xs = [1, 2, 3, 4, 5];
+console.log(xs.map((x) => x * 2));
+console.log(xs.map((x, i, a) => x + i + a.length));
+console.log(xs.filter((x) => x % 2 === 1));
+console.log(xs.reduce((a, b) => a + b));
+console.log(xs.reduce((a, b) => a + b, 100));
+console.log(xs.reduceRight((acc, x) => acc + x, ""));
+console.log(["a", "b", "c"].reduce((acc, x, i) => acc + x + i, ""));
+console.log(xs.some((x) => x > 4), xs.some((x) => x > 5));
+console.log(xs.every((x) => x > 0), xs.every((x) => x > 1));
+console.log(xs.find((x) => x > 2), xs.find((x) => x > 9));
+console.log(xs.findIndex((x) => x > 2), xs.findIndex((x) => x > 9));
+console.log(xs.findLast((x) => x < 4), xs.findLastIndex((x) => x < 4));
+console.log([1, 2, 3].flatMap((x) => [x, x * 10]));
+console.log([1, [2, [3, [4]]]].flat());
+console.log([1, [2, [3, [4]]]].flat(2));
+
+let seen = [];
+xs.forEach((x, i) => {
+  seen.push(x * i);
+});
+console.log(seen);
+
+// Chained.
+console.log(
+  xs
+    .map((x) => x * x)
+    .filter((x) => x > 4)
+    .reduce((a, b) => a + b, 0),
+);
+
+// thisArg.
+const scale = { k: 3 };
+console.log(
+  xs.map(function (x) {
+    return x * this.k;
+  }, scale),
+);
+
+// sort: strings by default, numbers with a comparator, stable.
+console.log([10, 9, 1, 100, 25].sort());
+console.log([10, 9, 1, 100, 25].sort((a, b) => a - b));
+console.log(["pear", "apple", "fig"].sort());
+console.log([3, undefined, 1].sort());
+const people = [
+  { name: "a", age: 30 },
+  { name: "b", age: 20 },
+  { name: "c", age: 30 },
+  { name: "d", age: 20 },
+];
+console.log(
+  people
+    .sort((p, q) => p.age - q.age)
+    .map((p) => p.name)
+    .join(""),
+);
+const same = [3, 1, 2];
+console.log(same.sort() === same);
+
+// Empty arrays.
+console.log([].map((x) => x), [].filter((x) => x), [].some((x) => x), [].every((x) => x));
+
+// Errors.
+try {
+  [].reduce((a, b) => a + b);
+} catch (e) {
+  console.log(e instanceof TypeError, e.message);
+}
+try {
+  [1].map(5);
+} catch (e) {
+  console.log(e instanceof TypeError, e.message);
+}
+console.log(Array.isArray([]), Array.isArray({}));

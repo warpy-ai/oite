@@ -18,6 +18,18 @@ pub const CORE_ERRORS: &str = include_str!("../../std/core/error.ot");
 /// Where `CORE_ERRORS` comes from, for stack traces.
 pub const CORE_ERRORS_PATH: &str = "std/core/error.ot";
 
+/// The core library written in Oite, in the order it runs before every
+/// program on every backend: (path, for stack traces; source).
+pub const CORE: &[(&str, &str)] = &[
+    (CORE_ERRORS_PATH, CORE_ERRORS),
+    ("std/core/array.ot", include_str!("../../std/core/array.ot")),
+];
+
+/// Whether `file` is one of the `CORE` files.
+pub fn is_core(file: &str) -> bool {
+    CORE.iter().any(|(path, _)| *path == file)
+}
+
 impl VM {
     pub(super) fn global(&self, name: &str) -> Option<&JsValue> {
         self.call_stack.first()?.locals.get(name)
