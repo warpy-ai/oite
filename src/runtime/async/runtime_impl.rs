@@ -50,7 +50,7 @@ impl Runtime {
     where
         F: std::future::Future,
     {
-        let mut pinned = Box::pin(future);
+        let mut pinned = std::pin::pin!(future);
         let waker_data = Arc::new(WakerData {
             woken: AtomicUsize::new(0),
         });
