@@ -17,7 +17,8 @@ nothing is copied. A compile-time check, the move check, rejects some
 programs that use a variable after its value was assigned to another
 variable. There is no garbage collector: the native backends free an
 object only where the compiler proved nothing else holds it, which today
-covers one case (below). Everything else lives until the program exits.
+covers the cases listed below. Everything else lives until the program
+exits.
 
 ## Values at run time
 
@@ -38,6 +39,14 @@ covers one case (below). Everything else lives until the program exits.
   or a closure, returning it, passing it to a function that may keep it)
   keeps it until the program exits. Freeing does not free the values
   inside.
+- `new C(...)` counts as an object literal of the properties `C`'s
+  constructor always sets, so an instance that never leaves its block is
+  freed the same way. `C` has to be a plain class: declared once, stored
+  in a global the program only reads to construct it, with no `extends`,
+  no setter on its prototype, and a constructor that keeps no reference
+  to `this` and reads only properties it has set. Reading a property the
+  constructor never sets (a method, a getter, anything from the prototype
+  chain) keeps the instance, because the prototype may hand `this` on.
 - The VM frees nothing.
   ([#123](https://github.com/warpy-ai/oite/issues/123)).
 

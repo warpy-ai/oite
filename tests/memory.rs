@@ -35,6 +35,35 @@ console.log(n);
 /// Expected stdout of `TEMPORARIES`: the sum 0 + 1 + ... + 2999999.
 const TEMPORARIES_OUT: &str = "4499998500000\n";
 
+/// A class instance is a literal of the properties its constructor always
+/// sets: this one is dead at the end of each iteration, and the function it
+/// is lent to only reads those properties. Before class instances were
+/// freed, 1M iterations of either loop peaked at 70 MB.
+const INSTANCES: &str = "\
+class Point {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+  }
+}
+
+function dot(p) { return p.x * p.y; }
+
+let n = 0;
+for (let i = 0; i < 1000000; i++) {
+  let p = new Point(i, 2);
+  n = n + p.x + p.y;
+}
+for (let i = 0; i < 1000000; i++) {
+  n = n + dot(new Point(i, 2));
+}
+console.log(n);
+";
+
+/// Expected stdout of `INSTANCES`: the first loop sums i + 2 and the second
+/// sums 2i over 0..999999.
+const INSTANCES_OUT: &str = "1500000500000\n";
+
 struct Run {
     stdout: String,
     stderr: String,
@@ -164,4 +193,41 @@ fn aot_frees_loop_temporaries() {
         String::from_utf8_lossy(&build.stderr)
     );
     assert_bounded("aot", &run_measured(Command::new(&exe)), TEMPORARIES_OUT);
+}
+
+#[test]
+#[ignore = "#123: the VM runs bytecode, and frees are inserted in the IR the native backends compile"]
+fn vm_frees_loop_instances() {
+    let (dir, file) = write_program("instances_vm", INSTANCES);
+    let mut cmd = oitec(&dir);
+    cmd.arg(&file);
+    assert_bounded("vm", &run_measured(cmd), INSTANCES_OUT);
+}
+
+#[test]
+fn jit_frees_loop_instances() {
+    let (dir, file) = write_program("instances_jit", INSTANCES);
+    let mut cmd = oitec(&dir);
+    cmd.arg("jit").arg(&file);
+    assert_bounded("jit", &run_measured(cmd), INSTANCES_OUT);
+}
+
+#[test]
+fn aot_frees_loop_instances() {
+    let (dir, file) = write_program("instances_aot", INSTANCES);
+    let exe = dir.join("instances");
+    let build = oitec(&dir)
+        .arg("build")
+        .arg(&file)
+        .arg("--release")
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("failed to spawn oitec build");
+    assert!(
+        build.status.success(),
+        "aot: build failed\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert_bounded("aot", &run_measured(Command::new(&exe)), INSTANCES_OUT);
 }

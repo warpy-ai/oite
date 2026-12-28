@@ -34,6 +34,10 @@
 //! - a call to a known function that only accesses that argument in place
 //!   (it borrows it): see `Borrows`.
 //!
+//! An instance `new C(...)` counts as an object literal that sets the
+//! properties C's constructor always sets, when C is a plain class the
+//! program can only construct (see `classes_of`).
+//!
 //! Anything else (storing the value in another object, an array, a
 //! closure or a variable another block names, returning it, throwing it,
 //! passing it to a function that may keep it) leaves it alone: it then
@@ -124,10 +128,46 @@ struct Facts {
     numbers: HashSet<ValueId>,
     /// Values that are a known function: its name.
     functions: HashMap<ValueId, String>,
+    /// Values loaded from a global: its name.
+    loaded: HashMap<ValueId, String>,
+}
+
+/// Globals that hold one known function for the whole program: stored
+/// once, with a function constant. Their name, and the function's.
+type GlobalFunctions = HashMap<String, String>;
+
+fn global_functions(module: &IrModule) -> GlobalFunctions {
+    let mut stores: HashMap<&str, Vec<Option<String>>> = HashMap::new();
+    for func in &module.functions {
+        let consts: HashMap<ValueId, usize> = func
+            .blocks
+            .iter()
+            .flat_map(|b| &b.ops)
+            .filter_map(|op| match op {
+                IrOp::Const(v, Literal::Function(addr)) => Some((*v, *addr)),
+                _ => None,
+            })
+            .collect();
+        for op in func.blocks.iter().flat_map(|b| &b.ops) {
+            if let IrOp::StoreGlobal(name, v) = op {
+                stores
+                    .entry(name.as_str())
+                    .or_default()
+                    .push(consts.get(v).map(|addr| format!("func_{addr}")));
+            }
+        }
+    }
+    stores
+        .into_iter()
+        .filter_map(|(name, values)| match values.as_slice() {
+            [Some(f)] => Some((name.to_string(), f.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 impl Facts {
-    fn of(func: &IrFunction) -> Self {
+    fn of(func: &IrFunction, global_fns: &GlobalFunctions) -> Self {
         let mut numbers: HashSet<ValueId> = func
             .value_types
             .iter()
@@ -135,9 +175,16 @@ impl Facts {
             .map(|(v, _)| *v)
             .collect();
         let mut functions = HashMap::new();
+        let mut loaded = HashMap::new();
         for block in &func.blocks {
             for op in &block.ops {
                 match op {
+                    IrOp::LoadGlobal(v, name) => {
+                        loaded.insert(*v, name.clone());
+                        if let Some(f) = global_fns.get(name) {
+                            functions.insert(*v, f.clone());
+                        }
+                    }
                     IrOp::Const(v, Literal::Number(_)) => {
                         numbers.insert(*v);
                     }
@@ -148,7 +195,11 @@ impl Facts {
                 }
             }
         }
-        Facts { numbers, functions }
+        Facts {
+            numbers,
+            functions,
+            loaded,
+        }
     }
 }
 
@@ -290,18 +341,313 @@ fn borrow_of(func: &IrFunction, param: usize, facts: &Facts) -> Option<HashSet<A
 }
 
 /// The borrow summary of every function of `module`.
-fn borrows_of(module: &IrModule) -> Borrows {
+fn borrows_of(module: &IrModule, global_fns: &GlobalFunctions) -> Borrows {
     module
         .functions
         .iter()
         .map(|func| {
-            let facts = Facts::of(func);
+            let facts = Facts::of(func, global_fns);
             let params = (0..func.params.len())
                 .map(|i| borrow_of(func, i, &facts))
                 .collect();
             (func.name.clone(), params)
         })
         .collect()
+}
+
+/// The classes whose instances count as object literals: for each global
+/// that holds one, the properties its constructor always sets.
+type Classes = HashMap<String, Vec<String>>;
+
+/// Names the runtime itself looks up as globals: a class stored there may
+/// be constructed by the runtime too.
+const RUNTIME_GLOBALS: &[&str] = &[
+    "Array",
+    "Object",
+    "Promise",
+    "Error",
+    "TypeError",
+    "RangeError",
+    "ReferenceError",
+    "SyntaxError",
+];
+
+/// What the class recognizer knows a value or a local holds.
+#[derive(Clone, Copy, PartialEq)]
+enum Abs {
+    Class,
+    /// A new object (the prototype, once the class's `prototype` is set).
+    Fresh(ValueId),
+    Closure(u32),
+    True,
+}
+
+/// A class declaration: `cls = new.object` with `__class__` set, followed
+/// on its straight-line path by the stores of its `constructor`,
+/// `prototype` and the prototype's members, up to `store.global @C, cls`.
+/// Returns (C, the constructor's function id) when the class is plain: no
+/// `extends`, no setter, and the class and its prototype used for nothing
+/// else on the way.
+fn class_declaration(func: &IrFunction, start: usize, cls: ValueId) -> Option<(String, u32)> {
+    let mut abs: HashMap<ValueId, Abs> = HashMap::from([(cls, Abs::Class)]);
+    let mut slots: HashMap<u32, Abs> = HashMap::new();
+    let mut ctor = None;
+    let mut proto = None;
+    let mut block = start;
+    // From the top of its block: the prototype is made just before it.
+    let mut from = 0;
+    let mut seen = HashSet::new();
+    loop {
+        if !seen.insert(block) {
+            return None;
+        }
+        let b = &func.blocks[block];
+        for op in &b.ops[from..] {
+            let get = |v: &ValueId| abs.get(v).copied();
+            match op {
+                IrOp::NewObject(v) if *v != cls => {
+                    abs.insert(*v, Abs::Fresh(*v));
+                }
+                IrOp::NewObject(_) => {}
+                IrOp::MakeClosure(d, id, _) => {
+                    abs.insert(*d, Abs::Closure(*id));
+                }
+                IrOp::Const(d, Literal::Boolean(true)) => {
+                    abs.insert(*d, Abs::True);
+                }
+                IrOp::StoreLocal(slot, v) => match get(v) {
+                    Some(a) => {
+                        slots.insert(*slot, a);
+                    }
+                    None => {
+                        slots.remove(slot);
+                    }
+                },
+                IrOp::LoadLocal(d, slot) => {
+                    if let Some(a) = slots.get(slot).copied() {
+                        abs.insert(*d, a);
+                    }
+                }
+                IrOp::SetProp(target, name, value) => {
+                    let (t, v) = (get(target), get(value));
+                    match (t, name.as_str(), v) {
+                        (Some(Abs::Class), "__class__", Some(Abs::True)) => {}
+                        (Some(Abs::Class), "constructor", Some(Abs::Closure(id))) => {
+                            ctor = Some(id);
+                        }
+                        (Some(Abs::Class), "prototype", Some(Abs::Fresh(p))) => {
+                            proto = Some(p);
+                        }
+                        (Some(Abs::Class), "__proto__", _) => return None,
+                        (Some(Abs::Fresh(p)), "constructor", Some(Abs::Class))
+                            if proto == Some(p) => {}
+                        (Some(Abs::Fresh(p)), name, _) if proto == Some(p) => {
+                            if name == "__proto__" || name.starts_with("setter:") {
+                                return None;
+                            }
+                            if matches!(v, Some(Abs::Class | Abs::Fresh(_))) {
+                                return None;
+                            }
+                        }
+                        (Some(Abs::Class), _, v)
+                            if !matches!(v, Some(Abs::Class | Abs::Fresh(_))) => {}
+                        _ => {
+                            if matches!(t, Some(Abs::Class | Abs::Fresh(_)))
+                                || matches!(v, Some(Abs::Class | Abs::Fresh(_)))
+                            {
+                                return None;
+                            }
+                        }
+                    }
+                }
+                IrOp::StoreGlobal(name, v) if get(v) == Some(Abs::Class) => {
+                    proto?;
+                    return Some((name.clone(), ctor?));
+                }
+                IrOp::Loc(_) => {}
+                other => {
+                    // The class and the prototype are used for nothing else.
+                    if other
+                        .uses()
+                        .iter()
+                        .any(|v| matches!(abs.get(v), Some(Abs::Class | Abs::Fresh(_))))
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+        match b.terminator {
+            super::Terminator::Jump(next) => {
+                block = func.blocks.iter().position(|x| x.id == next)?;
+                from = 0;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// The properties the constructor `func` always sets on `this`, when it
+/// keeps nothing of `this` and reads only properties it has set: the
+/// stores to `this` in its entry block. `None` when it may keep `this`.
+fn constructor_props(func: &IrFunction) -> Option<Vec<String>> {
+    if func.is_async {
+        return None;
+    }
+    let mut held: HashSet<ValueId> = HashSet::new();
+    let mut slots: HashSet<u32> = HashSet::new();
+    loop {
+        let before = (held.len(), slots.len());
+        for op in func.blocks.iter().flat_map(|b| &b.ops) {
+            match op {
+                IrOp::LoadThis(d) => {
+                    held.insert(*d);
+                }
+                IrOp::StoreLocal(slot, v) if held.contains(v) => {
+                    slots.insert(*slot);
+                }
+                IrOp::LoadLocal(d, slot) if slots.contains(slot) => {
+                    held.insert(*d);
+                }
+                IrOp::Copy(d, s) | IrOp::Move(d, s) if held.contains(s) => {
+                    held.insert(*d);
+                }
+                IrOp::Phi(d, entries) if entries.iter().any(|(_, v)| held.contains(v)) => {
+                    held.insert(*d);
+                }
+                _ => {}
+            }
+        }
+        if (held.len(), slots.len()) == before {
+            break;
+        }
+    }
+    // Set in the entry block, in order: a read sees only what is set.
+    let mut own: Vec<String> = Vec::new();
+    for (b, block) in func.blocks.iter().enumerate() {
+        for op in &block.ops {
+            match op {
+                IrOp::SetProp(t, name, v) => {
+                    if held.contains(v) {
+                        return None;
+                    }
+                    if held.contains(t) {
+                        if name == "__proto__" || name.contains(':') {
+                            return None;
+                        }
+                        // Set on every path only in the entry block; a
+                        // store elsewhere is allowed but proves nothing.
+                        if b == 0 && !own.contains(name) {
+                            own.push(name.clone());
+                        }
+                    }
+                }
+                IrOp::GetProp(_, t, name) if held.contains(t) => {
+                    if !own.contains(name) {
+                        return None;
+                    }
+                }
+                IrOp::LoadThis(_)
+                | IrOp::StoreLocal(..)
+                | IrOp::LoadLocal(..)
+                | IrOp::Copy(..)
+                | IrOp::Move(..)
+                | IrOp::Phi(..)
+                | IrOp::Loc(_) => {}
+                IrOp::Await(_, _) | IrOp::ResumePoint(_) => return None,
+                other => {
+                    if other.uses().iter().any(|v| held.contains(v)) {
+                        return None;
+                    }
+                }
+            }
+        }
+        // It may return `this` (as every constructor does) or nothing;
+        // another object would replace the instance.
+        match &block.terminator {
+            super::Terminator::Return(Some(v)) if !held.contains(v) => {
+                let undefined = func
+                    .blocks
+                    .iter()
+                    .flat_map(|b| &b.ops)
+                    .any(|op| matches!(op, IrOp::Const(d, Literal::Undefined) if d == v));
+                if !undefined {
+                    return None;
+                }
+            }
+            other => {
+                if let super::Terminator::Branch(c, _, _) = other
+                    && held.contains(c)
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(own)
+}
+
+/// Every plain class of `module` whose global is used only by `new`.
+fn classes_of(module: &IrModule) -> Classes {
+    let by_name: HashMap<&str, &IrFunction> = module
+        .functions
+        .iter()
+        .map(|f| (f.name.as_str(), f))
+        .collect();
+    let mut stores: HashMap<&str, usize> = HashMap::new();
+    for op in module
+        .functions
+        .iter()
+        .flat_map(|f| f.blocks.iter().flat_map(|b| &b.ops))
+    {
+        if let IrOp::StoreGlobal(name, _) = op {
+            *stores.entry(name.as_str()).or_default() += 1;
+        }
+    }
+    let mut classes = Classes::new();
+    for func in &module.functions {
+        for (b, block) in func.blocks.iter().enumerate() {
+            for op in &block.ops {
+                let IrOp::NewObject(cls) = op else { continue };
+                let Some((name, ctor)) = class_declaration(func, b, *cls) else {
+                    continue;
+                };
+                if RUNTIME_GLOBALS.contains(&name.as_str()) || stores.get(name.as_str()) != Some(&1)
+                {
+                    continue;
+                }
+                let Some(own) = by_name
+                    .get(format!("func_{ctor}").as_str())
+                    .and_then(|f| constructor_props(f))
+                else {
+                    continue;
+                };
+                classes.insert(name, own);
+            }
+        }
+    }
+    // Every load of the global is the callee of a `new`, and nothing else.
+    classes.retain(|name, _| {
+        module.functions.iter().all(|func| {
+            let loads: HashSet<ValueId> = func
+                .blocks
+                .iter()
+                .flat_map(|b| &b.ops)
+                .filter_map(|op| match op {
+                    IrOp::LoadGlobal(d, n) | IrOp::TypeOfGlobal(d, n) if n == name => Some(*d),
+                    _ => None,
+                })
+                .collect();
+            func.blocks.iter().all(|b| {
+                !b.terminator.uses().iter().any(|v| loads.contains(v))
+                    && b.ops.iter().all(|op| match op {
+                        IrOp::Construct(_, _, args) => !args.iter().any(|a| loads.contains(a)),
+                        other => !other.uses().iter().any(|v| loads.contains(v)),
+                    })
+            })
+        })
+    });
+    classes
 }
 
 /// Run `free_dead_objects` on every function of `module`.
@@ -316,9 +662,11 @@ pub fn free_dead_objects_module(module: &mut IrModule) {
             }
         }
     }
-    let borrows = borrows_of(module);
+    let global_fns = global_functions(module);
+    let borrows = borrows_of(module, &global_fns);
+    let classes = classes_of(module);
     for (f, func) in module.functions.iter_mut().enumerate() {
-        free_objects(func, f, &globals, &borrows);
+        free_objects(func, f, &globals, &borrows, &classes, &global_fns);
     }
 }
 
@@ -326,14 +674,29 @@ pub fn free_dead_objects_module(module: &mut IrModule) {
 /// or array in `func` that never leaves its block (see the module docs).
 /// Globals and calls do not count here: other functions may see them.
 pub fn free_dead_objects(func: &mut IrFunction) {
-    free_objects(func, 0, &HashMap::new(), &HashMap::new());
+    let none = HashMap::new();
+    free_objects(
+        func,
+        0,
+        &none,
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+    );
 }
 
 /// `free_dead_objects` for function number `f` of a module whose globals
 /// are named at `globals` and whose functions borrow as `borrows` says.
-fn free_objects(func: &mut IrFunction, f: usize, globals: &GlobalSites, borrows: &Borrows) {
+fn free_objects(
+    func: &mut IrFunction,
+    f: usize,
+    globals: &GlobalSites,
+    borrows: &Borrows,
+    classes: &Classes,
+    global_fns: &GlobalFunctions,
+) {
     let literals = literal_props(func, crate::runtime::heap::MAX_INLINE_SLOTS);
-    let facts = Facts::of(func);
+    let facts = Facts::of(func, global_fns);
 
     // The blocks that use each value, and each local.
     let mut value_blocks: HashMap<ValueId, HashSet<usize>> = HashMap::new();
@@ -361,6 +724,12 @@ fn free_objects(func: &mut IrFunction, f: usize, globals: &GlobalSites, borrows:
                     None => continue,
                 },
                 IrOp::NewArray(v) => (*v, Kind::Array),
+                IrOp::Construct(v, callee, _) => {
+                    match facts.loaded.get(callee).and_then(|g| classes.get(g)) {
+                        Some(names) => (*v, Kind::Object(names)),
+                        None => continue,
+                    }
+                }
                 _ => continue,
             };
             let only_here = |place: &Place| match place {
@@ -702,5 +1071,160 @@ mod tests {
         let mut f = func(ops, Terminator::Return(Some(v(3))));
         free_dead_objects(&mut f);
         assert!(!freed(&f));
+    }
+
+    /// A module that declares `class Point { constructor(x) { this.x = x } }`
+    /// and then runs `body`, which may `new Point(...)`. `ctor` is the
+    /// constructor's body; value 0 is its parameter and `v(30)` is `this`.
+    fn class_module(body: Vec<IrOp>, ctor: Vec<IrOp>, ctor_end: Terminator) -> IrModule {
+        // cls = new.object; cls.__class__ = true; cls.constructor = <fn 9>;
+        // proto = new.object; cls.prototype = proto; proto.constructor = cls;
+        // store.global @Point, cls
+        let mut ops = vec![
+            IrOp::NewObject(v(20)),
+            IrOp::Const(v(21), Literal::Boolean(true)),
+            IrOp::SetProp(v(20), "__class__".to_string(), v(21)),
+            IrOp::Const(v(22), Literal::Undefined),
+            IrOp::MakeClosure(v(23), 9, v(22)),
+            IrOp::SetProp(v(20), "constructor".to_string(), v(23)),
+            IrOp::NewObject(v(24)),
+            IrOp::SetProp(v(20), "prototype".to_string(), v(24)),
+            IrOp::SetProp(v(24), "constructor".to_string(), v(20)),
+            IrOp::StoreGlobal("Point".to_string(), v(20)),
+        ];
+        ops.extend(body);
+
+        let mut m = IrModule::new();
+        m.functions.push(func(ops, Terminator::Return(None)));
+        let mut g = func(ctor, ctor_end);
+        g.name = "func_9".to_string();
+        g.params.push(("x".to_string(), IrType::Any));
+        m.functions.push(g);
+        m
+    }
+
+    /// `this.x = <param 0>`, the body of `Point`'s constructor.
+    fn sets_x() -> Vec<IrOp> {
+        vec![
+            IrOp::LoadThis(v(30)),
+            IrOp::SetProp(v(30), "x".to_string(), v(0)),
+        ]
+    }
+
+    /// `p = new Point(1); <use p>`, with the instance as `v(5)`.
+    fn construct(uses: Vec<IrOp>) -> Vec<IrOp> {
+        let mut ops = vec![
+            IrOp::LoadGlobal(v(3), "Point".to_string()),
+            IrOp::Const(v(4), Literal::Number(1.0)),
+            IrOp::Construct(v(5), v(3), vec![v(4)]),
+        ];
+        ops.extend(uses);
+        ops
+    }
+
+    #[test]
+    fn frees_an_instance_read_through_its_own_field() {
+        let body = construct(vec![IrOp::GetProp(v(6), v(5), "x".to_string())]);
+        let mut m = class_module(body, sets_x(), Terminator::Return(None));
+        free_dead_objects_module(&mut m);
+        assert!(module_freed(&m));
+    }
+
+    #[test]
+    fn keeps_an_instance_read_through_a_field_the_constructor_never_sets() {
+        // `p.y` may come from the prototype chain, and a getter there sees `p`.
+        let body = construct(vec![IrOp::GetProp(v(6), v(5), "y".to_string())]);
+        let mut m = class_module(body, sets_x(), Terminator::Return(None));
+        free_dead_objects_module(&mut m);
+        assert!(!module_freed(&m));
+    }
+
+    #[test]
+    fn keeps_an_instance_given_to_a_function_that_stores_it() {
+        let mut m = class_module(
+            construct(vec![
+                IrOp::Const(v(7), Literal::Function(11)),
+                IrOp::StoreGlobal("keep".to_string(), v(7)),
+                IrOp::LoadGlobal(v(8), "keep".to_string()),
+                IrOp::Call(v(9), v(8), vec![v(5)]),
+            ]),
+            sets_x(),
+            Terminator::Return(None),
+        );
+        let mut keep = func(
+            vec![IrOp::StoreGlobal("saved".to_string(), v(0))],
+            Terminator::Return(None),
+        );
+        keep.name = "func_11".to_string();
+        keep.params.push(("p".to_string(), IrType::Any));
+        m.functions.push(keep);
+        free_dead_objects_module(&mut m);
+        assert!(!module_freed(&m));
+    }
+
+    #[test]
+    fn keeps_an_instance_of_a_constructor_that_keeps_this() {
+        let ctor = vec![
+            IrOp::LoadThis(v(30)),
+            IrOp::SetProp(v(30), "x".to_string(), v(0)),
+            IrOp::StoreGlobal("registry".to_string(), v(30)),
+        ];
+        let body = construct(vec![IrOp::GetProp(v(6), v(5), "x".to_string())]);
+        let mut m = class_module(body, ctor, Terminator::Return(None));
+        free_dead_objects_module(&mut m);
+        assert!(!module_freed(&m));
+    }
+
+    #[test]
+    fn keeps_an_instance_of_a_constructor_that_returns_another_object() {
+        // The instance `new` made is thrown away: the value freed would not
+        // be the value the program holds.
+        let ctor = vec![
+            IrOp::LoadThis(v(30)),
+            IrOp::SetProp(v(30), "x".to_string(), v(0)),
+            IrOp::NewObject(v(31)),
+        ];
+        let body = construct(vec![IrOp::GetProp(v(6), v(5), "x".to_string())]);
+        let mut m = class_module(body, ctor, Terminator::Return(Some(v(31))));
+        free_dead_objects_module(&mut m);
+        assert!(!module_freed(&m));
+    }
+
+    #[test]
+    fn keeps_an_instance_whose_class_global_is_read_for_anything_else() {
+        // `typeof Point` is a load that is not a `new`: the class may be
+        // passed on and constructed somewhere this pass cannot see.
+        let mut body = vec![
+            IrOp::TypeOfGlobal(v(2), "Point".to_string()),
+            IrOp::StoreGlobal("kind".to_string(), v(2)),
+        ];
+        body.extend(construct(vec![IrOp::GetProp(v(6), v(5), "x".to_string())]));
+        let mut m = class_module(body, sets_x(), Terminator::Return(None));
+        free_dead_objects_module(&mut m);
+        assert!(!module_freed(&m));
+    }
+
+    #[test]
+    fn frees_an_instance_lent_to_a_function_that_reads_its_own_field() {
+        // `dot(new Point(1))`, with `dot` a global holding one function.
+        let mut m = class_module(
+            construct(vec![
+                IrOp::Const(v(7), Literal::Function(11)),
+                IrOp::StoreGlobal("dot".to_string(), v(7)),
+                IrOp::LoadGlobal(v(8), "dot".to_string()),
+                IrOp::Call(v(9), v(8), vec![v(5)]),
+            ]),
+            sets_x(),
+            Terminator::Return(None),
+        );
+        let mut dot = func(
+            vec![IrOp::GetProp(v(1), v(0), "x".to_string())],
+            Terminator::Return(Some(v(1))),
+        );
+        dot.name = "func_11".to_string();
+        dot.params.push(("p".to_string(), IrType::Any));
+        m.functions.push(dot);
+        free_dead_objects_module(&mut m);
+        assert!(module_freed(&m));
     }
 }

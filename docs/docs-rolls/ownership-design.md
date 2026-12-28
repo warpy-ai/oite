@@ -87,6 +87,15 @@ cache.set("u", user as Ref<User>); // borrow; checked against user's scope
   is provable?
 - Interaction with `--strict-types`
   ([Types](/docs/types)).
+- **The VM.** It frees nothing, and frees are inserted in the IR only the
+  native backends compile. Either the VM becomes a development-only
+  backend with no frees, or it gets a free list driven by the same pass.
+  Undecided; the memory tests for the VM are `#[ignore]` meanwhile.
+- **Escaping values.** Everything the pass cannot prove local still lives
+  until exit. Reference counting (step 5 below) is what fixes that, and it
+  is the next large piece of work, not a refinement of this one.
+- **Strings and closures.** String temporaries and captured values are not
+  freed yet, and are the largest remaining leak after class instances.
 
 ## Plan to implement
 

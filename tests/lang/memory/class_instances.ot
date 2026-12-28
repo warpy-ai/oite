@@ -1,0 +1,130 @@
+// backends: vm jit aot
+// Class instances the compiler frees (#123) and instances it must keep.
+// `new C(...)` counts as a literal of the properties C's constructor always
+// sets, when C is a plain class the program can only construct. Each line's
+// result is the same whether or not an instance was freed.
+
+class Point {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+  }
+}
+
+// Freed each iteration: read only through its own fields.
+let sum = 0;
+for (let i = 0; i < 1000; i++) {
+  let p = new Point(i, 2 * i);
+  sum = sum + p.x + p.y;
+}
+console.log(sum);
+
+// Freed: lent to a function that only reads fields the constructor sets.
+function dot(p) { return p.x * p.y; }
+let d = 0;
+for (let i = 0; i < 1000; i++) {
+  d = d + dot(new Point(i, 2));
+}
+console.log(d);
+
+// Freed: two instances alive at once in the same block, each read in place.
+let both = 0;
+for (let i = 0; i < 100; i++) {
+  let a = new Point(i, 1);
+  let b = new Point(a.x + 1, 2);
+  both = both + a.x + b.x + a.y + b.y;
+}
+console.log(both);
+
+// Freed: moved to a second local in the same block and read there. Reading
+// `p` after the move is a borrow error (tests/lang/errors/move_new.ot), so
+// the move checker is what rules out a second owner and a double free.
+let moved = 0;
+for (let i = 0; i < 100; i++) {
+  let p = new Point(i, 3);
+  let q = p;
+  moved = moved + q.x + q.y;
+}
+console.log(moved);
+
+// Kept: the last one is read after the loop.
+let last = new Point(-1, -1);
+for (let i = 0; i < 3; i++) {
+  last = new Point(i, i);
+}
+console.log(last.x, last.y);
+
+// Kept: stored in an array.
+const kept = [];
+for (let i = 0; i < 3; i++) {
+  kept.push(new Point(i, i * 10));
+}
+console.log(kept[0].x, kept[2].y);
+
+// Kept: captured by a closure.
+const readers = [];
+for (let i = 0; i < 3; i++) {
+  let p = new Point(i, 0);
+  readers.push(() => p.x);
+}
+console.log(readers[0](), readers[2]());
+
+// Kept: returned from a factory.
+function origin() {
+  let p = new Point(0, 0);
+  return p;
+}
+console.log(origin().x);
+
+// Kept: a method lives on the prototype, which the constructor never sets.
+class Vec {
+  constructor(x) { this.x = x; }
+  twice() { return this.x * 2; }
+}
+let m = 0;
+for (let i = 0; i < 3; i++) {
+  m = m + new Vec(i).twice();
+}
+console.log(m);
+
+// Kept: the constructor keeps `this` itself.
+const registry = [];
+class Tracked {
+  constructor(id) {
+    this.id = id;
+    registry.push(this);
+  }
+}
+for (let i = 0; i < 3; i++) {
+  new Tracked(i);
+}
+console.log(registry.length, registry[2].id);
+
+// Kept: a subclass is not a plain class.
+class Point3 extends Point {
+  constructor(x, y, z) {
+    super(x, y);
+    this.z = z;
+  }
+}
+let z = 0;
+for (let i = 0; i < 3; i++) {
+  let p = new Point3(i, i, i);
+  z = z + p.x + p.z;
+}
+console.log(z);
+
+// Kept: the class global is read for something other than `new`.
+class Named {
+  constructor(n) { this.n = n; }
+}
+console.log(typeof Named);
+let names = 0;
+for (let i = 0; i < 3; i++) {
+  names = names + new Named(i).n;
+}
+console.log(names);
+
+// Kept: a function that reads a field the constructor never sets.
+function missing(p) { return p.w; }
+console.log(missing(new Point(1, 2)));
