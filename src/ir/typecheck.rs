@@ -329,6 +329,7 @@ impl<'a> TypeChecker<'a> {
             | IrOp::ArrayPush(_, _)
             | IrOp::DerefStore(_, _)
             | IrOp::EndBorrow(_)
+            | IrOp::FreeObject(_)
             | IrOp::StructSetField(_, _, _)
             | IrOp::StructSetFieldNamed(_, _, _)
             | IrOp::Throw(_)

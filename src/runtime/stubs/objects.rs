@@ -334,6 +334,46 @@ pub extern "C" fn ot_alloc_object() -> u64 {
     }
 }
 
+/// Free an object or array that the compiler proved nothing else holds
+/// (#123, `ir::ownership`). The values in it are not freed; another holder
+/// may have them.
+#[unsafe(no_mangle)]
+pub extern "C" fn ot_free_object(value: u64) {
+    let Some(ptr) = OtValue::from_bits(value).as_pointer() else {
+        return;
+    };
+    unsafe {
+        let header = ptr.as_ref::<ObjectHeader>();
+        let size = header.size as usize;
+        match header.kind {
+            // Never one that became a prototype.
+            ObjectKind::Object if header.flags & ObjectHeader::PROTOTYPE == 0 => {
+                let obj = ptr.as_mut::<NativeObject>();
+                if obj.shape.is_null() {
+                    if !obj.overflow.is_null() {
+                        drop(Box::from_raw(
+                            obj.overflow as *mut super::super::object::dictionary::Dict,
+                        ));
+                    }
+                } else if obj.overflow_cap > 0 {
+                    drop(Vec::from_raw_parts(
+                        obj.overflow,
+                        0,
+                        obj.overflow_cap as usize,
+                    ));
+                }
+            }
+            ObjectKind::Array => {
+                let arr = ptr.as_mut::<NativeArray>();
+                let layout = std::alloc::Layout::array::<u64>(arr.capacity as usize).unwrap();
+                std::alloc::dealloc(arr.elements as *mut u8, layout);
+            }
+            _ => return,
+        }
+        heap().free(ptr, size);
+    }
+}
+
 /// Allocate a new empty object with room for `slots` properties in the
 /// object itself: what its allocation site is about to store.
 #[unsafe(no_mangle)]

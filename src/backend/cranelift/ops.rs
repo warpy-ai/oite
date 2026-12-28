@@ -235,6 +235,10 @@ impl Fx<'_> {
                 };
                 self.values.insert(*d, r);
             }
+            IrOp::FreeObject(v) => {
+                let o = self.get(*v)?;
+                self.rt(b, "ot_free_object", &[o]);
+            }
             IrOp::NewArray(d) => {
                 let cap = Self::c(b, 4);
                 let r = self.rt_v(b, "ot_alloc_array", &[cap]);

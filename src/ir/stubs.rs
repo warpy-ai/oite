@@ -120,6 +120,7 @@ pub mod stubs {
 
     // Allocation stubs
     pub const ALLOC_OBJECT: StubCall = StubCall::new("ot_alloc_object", 0).with_side_effects();
+    pub const FREE_OBJECT: StubCall = StubCall::new("ot_free_object", 1).with_side_effects();
     pub const ALLOC_ARRAY: StubCall = StubCall::new("ot_alloc_array", 1).with_side_effects();
     pub const ALLOC_STRING: StubCall = StubCall::new("ot_alloc_string", 2).with_side_effects();
 
@@ -282,6 +283,7 @@ pub fn compile_strategy(op: &IrOp) -> CompileStrategy {
         IrOp::Deref(_, _) => CompileStrategy::Inline(InlineOp::LoadLocal), // Load through ptr
         IrOp::DerefStore(_, _) => CompileStrategy::Inline(InlineOp::StoreLocal), // Store through ptr
         IrOp::EndBorrow(_) => CompileStrategy::NoOp, // Compile-time only
+        IrOp::FreeObject(_) => CompileStrategy::StubCall(stubs::FREE_OBJECT),
 
         // Struct operations - will need stubs when implemented
         IrOp::StructNew(_, _) => CompileStrategy::StubCall(stubs::ALLOC_OBJECT),

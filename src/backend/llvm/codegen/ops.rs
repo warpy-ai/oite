@@ -244,6 +244,10 @@ impl Fx<'_> {
                     };
                     self.set(*d, r);
                 }
+                IrOp::FreeObject(v) => {
+                    let o = self.get(*v)?;
+                    self.rt("ot_free_object", &[o]);
+                }
                 IrOp::NewArray(d) => {
                     let r = self.rt("ot_alloc_array", &[self.c(4)]);
                     self.set(*d, r);

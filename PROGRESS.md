@@ -17,7 +17,7 @@ where they say ✅ without a golden test behind them, trust the status page.
 
 | Component                                 | Status                                              |
 | ----------------------------------------- | --------------------------------------------------- |
-| Runtime kernel (NaN-boxing, allocator)    | 🟡 Works; no memory is ever freed ([#123](https://github.com/warpy-ai/oite/issues/123))            |
+| Runtime kernel (NaN-boxing, allocator)    | 🟡 Works; frees only block-local object literals, on native ([#123](https://github.com/warpy-ai/oite/issues/123))            |
 | SSA IR + optimizations                    | 🟡 Works; refuses what the native backends cannot run (`require`) |
 | Native backends (Cranelift JIT, LLVM AOT) | 🟡 Same language features as the VM; see the status page |
 | Language features                         | 🟡 On every backend; no generators, regular expressions or tagged templates yet |

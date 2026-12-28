@@ -1,0 +1,44 @@
+// backends: vm jit aot
+// Class shapes that decide whether an instance may be freed (#123): class
+// fields, a property set on only one path, and accessors on the prototype.
+// Each line's result is the same whether or not an instance was freed.
+
+// Class fields with initializers.
+class Field { x: number = 7; constructor(y: number) { this.y = y; } }
+let a = 0;
+for (let i = 0; i < 100; i++) { let f = new Field(i); a = a + f.x + f.y; }
+console.log(a);
+
+// Constructor that sets a property only on one path.
+class Maybe {
+  constructor(n) {
+    this.n = n;
+    if (n > 1) { this.big = true; }
+  }
+}
+let b = 0;
+for (let i = 0; i < 5; i++) { let m = new Maybe(i); b = b + m.n; }
+console.log(b);
+let c = 0;
+for (let i = 0; i < 5; i++) { let m = new Maybe(i); if (m.big) { c = c + 1; } }
+console.log(c);
+
+// The getter and the constructor's own property have different names.
+class Both { constructor(v) { this.v = v; } get w() { return this.v * 2; } }
+let d = 0;
+for (let i = 0; i < 5; i++) { let o = new Both(i); d = d + o.v; }
+console.log(d);
+let e = 0;
+for (let i = 0; i < 5; i++) { let o = new Both(i); e = e + o.w; }
+console.log(e);
+
+// Setter on the prototype.
+class Sink { constructor(v) { this.v = v; } set s(n) { this.v = n; } }
+let g = 0;
+for (let i = 0; i < 5; i++) { let o = new Sink(i); o.s = i + 1; g = g + o.v; }
+console.log(g);
+
+// Instance whose property is overwritten in the block.
+let h = 0;
+for (let i = 0; i < 5; i++) { let p = new Field(i); p.x = i; h = h + p.x + p.y; }
+console.log(h);

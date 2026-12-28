@@ -243,6 +243,7 @@ fn serialize_op(output: &mut String, op: &IrOp) {
         IrOp::Deref(d, s) => output.push_str(&format!("{} = deref {}", d, s)),
         IrOp::DerefStore(dst, val) => output.push_str(&format!("deref.store {}, {}", dst, val)),
         IrOp::EndBorrow(v) => output.push_str(&format!("end.borrow {}", v)),
+        IrOp::FreeObject(v) => output.push_str(&format!("free.object {}", v)),
         IrOp::StructNew(d, id) => output.push_str(&format!("{} = struct.new {}", d, id)),
         IrOp::StructGetField(d, src, field) => {
             output.push_str(&format!("{} = struct.get {}, {}", d, src, field));
