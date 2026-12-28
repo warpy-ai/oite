@@ -1,0 +1,14 @@
+// The annotated string_index.ot, for --strict-types: typing the index and
+// the string must not make the element path slower.
+function run(): number {
+  let s: string = "";
+  for (let i: number = 0; i < 2000; i++) { s = s + "abcdefghij"; }
+  let hits: number = 0;
+  for (let r: number = 0; r < 100; r++) {
+    for (let i: number = 0; i < s.length; i++) {
+      if (s[i] === "e") { hits = hits + 1; }
+    }
+  }
+  return hits;
+}
+console.log(run());

@@ -1,0 +1,35 @@
+// backends: vm jit aot
+// `s[i]` with the index in a variable. The backends inline only the array
+// case, so this is the runtime's string-element path, while a literal
+// index (string_unicode.ot) can compile to a property name instead. Oite
+// counts Unicode scalar values (#133), so the line with the astral
+// character is written by hand, not taken from Node; the rest is Node's.
+let s = "héllo";
+let out = "";
+for (let i = 0; i < s.length; i++) { out = out + s[i] + "|"; }
+console.log(out);
+
+// Out of range, negative and fractional indices, all from variables.
+let n = s.length;
+console.log(s[n], s[n + 3], s[-1], s[1.5]);
+
+// A key that is not an index is still a property, not an element.
+let k = "trim";
+let four = "4";
+console.log(typeof s[k], s[four], typeof s["nope"]);
+
+// Rebuilding a string through its own indices, ASCII and not.
+let mixed = "aéb😀c";
+let acc = "";
+for (let i = 0; i < mixed.length; i++) { acc = acc + mixed[i]; }
+console.log(acc, acc === mixed, mixed[3]);
+
+// The regression's shape: the same ASCII string indexed in a loop.
+let ascii = "abcdefghij";
+let hits = 0;
+for (let r = 0; r < 3; r++) {
+  for (let i = 0; i < ascii.length; i++) {
+    if (ascii[i] === "e") { hits = hits + 1; }
+  }
+}
+console.log(hits);
