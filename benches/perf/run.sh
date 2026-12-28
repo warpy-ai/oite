@@ -29,12 +29,17 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+# The per-run guard, where there is one: macOS ships no `timeout`, and
+# without this every bench reported "fail" there.
+limit=(timeout 300)
+command -v timeout >/dev/null 2>&1 || limit=()
+
 best() { # best wall time in ms of N runs of a command; output in $work/out
   local min=""
   for _ in $(seq "$runs"); do
     local s e
     s=$(date +%s%N)
-    if ! timeout 300 "$@" >"$work/out" 2>&1; then echo "fail"; return; fi
+    if ! ${limit[@]+"${limit[@]}"} "$@" >"$work/out" 2>&1; then echo "fail"; return; fi
     e=$(date +%s%N)
     local t=$(( (e - s) / 1000000 ))
     if [ -z "$min" ] || [ "$t" -lt "$min" ]; then min=$t; fi

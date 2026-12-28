@@ -431,13 +431,32 @@ pub extern "C" fn ot_set_prop(obj: u64, key: *const u8, key_len: usize, value: u
 pub extern "C" fn ot_get_index(obj: u64, key: u64) -> u64 {
     let o = OtValue::from_bits(obj);
     let k = OtValue::from_bits(key);
-    if let (Some((ptr, ObjectKind::Array)), Some(i)) = (object(o), index_of(k)) {
-        let arr = array(ptr);
-        return if i < arr.len as usize {
-            unsafe { *arr.elements.add(i) }
-        } else {
-            undefined()
-        };
+    if let (Some((ptr, kind)), Some(i)) = (object(o), index_of(k)) {
+        match kind {
+            ObjectKind::Array => {
+                let arr = array(ptr);
+                return if i < arr.len as usize {
+                    unsafe { *arr.elements.add(i) }
+                } else {
+                    undefined()
+                };
+            }
+            // `s[i]`: read the character here. The property path below
+            // would reach the same one, but only after formatting the
+            // index as a number (`number_to_string`, which runs the
+            // shortest-float algorithm and allocates), interning it as an
+            // atom and parsing it back — two thirds and one sixth of the
+            // time of an index access respectively, measured on
+            // benches/perf/string_index.ot.
+            ObjectKind::String => {
+                let s = unsafe { ptr.as_ref::<NativeString>().as_str() };
+                return match builtins::char_at(s, is_ascii(o), i) {
+                    Some(c) => new_string(c.encode_utf8(&mut [0; 4])),
+                    None => undefined(),
+                };
+            }
+            _ => {}
+        }
     }
     if let Some(cursor) = iter_of(obj)
         && cursor.for_of

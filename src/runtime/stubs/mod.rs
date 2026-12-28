@@ -99,4 +99,30 @@ mod tests {
 
         assert_eq!(OtValue::from_bits(retrieved).as_number(), Some(42.0));
     }
+
+    /// `s[i]`: the element path reads characters, counting Unicode scalar
+    /// values as the rest of the string surface does (#133), and gives
+    /// `undefined` for every key that is not a character index.
+    #[test]
+    fn test_string_index() {
+        let at = |s: &str, i: f64| {
+            let v = ot_alloc_string(s.as_ptr(), s.len());
+            let got = OtValue::from_bits(ot_get_index(v, OtValue::number(i).to_bits()));
+            as_str(got).map(str::to_string)
+        };
+
+        assert_eq!(at("abc", 0.0), Some("a".into()));
+        assert_eq!(at("abc", 2.0), Some("c".into()));
+        // Multi-byte characters are one character each, not one per byte.
+        assert_eq!(at("héllo", 1.0), Some("é".into()));
+        assert_eq!(at("héllo", 4.0), Some("o".into()));
+        assert_eq!(at("a😀b", 1.0), Some("😀".into()));
+        assert_eq!(at("a😀b", 2.0), Some("b".into()));
+        // Past the end, negative, and fractional: no character.
+        assert_eq!(at("abc", 3.0), None);
+        assert_eq!(at("héllo", 5.0), None);
+        assert_eq!(at("abc", -1.0), None);
+        assert_eq!(at("abc", 1.5), None);
+        assert_eq!(at("", 0.0), None);
+    }
 }

@@ -1,0 +1,14 @@
+// The control for string_index.ot: the same scan through charCodeAt,
+// which takes the string-method path instead of the element path.
+function run() {
+  let s = "";
+  for (let i = 0; i < 2000; i++) { s = s + "abcdefghij"; }
+  let hits = 0;
+  for (let r = 0; r < 100; r++) {
+    for (let i = 0; i < s.length; i++) {
+      if (s.charCodeAt(i) === 101) { hits = hits + 1; }
+    }
+  }
+  return hits;
+}
+console.log(run());

@@ -1,0 +1,16 @@
+// `s[i]` with a dynamic index, the Levenshtein-style inner loop: the
+// backends inline only the array case, so a string index lands in the
+// runtime. Pairs with string_charcode.ot, which does the same work
+// through charCodeAt; the two should cost about the same.
+function run() {
+  let s = "";
+  for (let i = 0; i < 2000; i++) { s = s + "abcdefghij"; }
+  let hits = 0;
+  for (let r = 0; r < 100; r++) {
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === "e") { hits = hits + 1; }
+    }
+  }
+  return hits;
+}
+console.log(run());
