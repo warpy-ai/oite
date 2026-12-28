@@ -1,0 +1,19 @@
+// backends: vm jit aot
+// A getter-only property drops the write. Reading it can expose the receiver.
+let saved = null;
+class Explicit {
+  constructor(v) { this.x = v; this.tag = 1234; }
+  get x() { saved = this; return 7; }
+}
+function readExplicit() { let o = new Explicit(99); return o.x; }
+console.log(readExplicit());
+console.log(saved.tag);
+
+class Initialized {
+  x: number = 7;
+  tag: number = 8;
+  get x() { saved = this; return 3; }
+}
+function readInitialized() { let o = new Initialized(); return o.x; }
+console.log(readInitialized());
+console.log(saved.tag);

@@ -386,7 +386,7 @@ enum Abs {
 /// on its straight-line path by the stores of its `constructor`,
 /// `prototype` and the prototype's members, up to `store.global @C, cls`.
 /// Returns (C, the constructor's function id) when the class is plain: no
-/// `extends`, no setter, and the class and its prototype used for nothing
+/// `extends`, no prototype accessors, and no use of either object for anything
 /// else on the way.
 fn class_declaration(func: &IrFunction, start: usize, cls: ValueId) -> Option<(String, u32)> {
     let mut abs: HashMap<ValueId, Abs> = HashMap::from([(cls, Abs::Class)]);
@@ -442,7 +442,9 @@ fn class_declaration(func: &IrFunction, start: usize, cls: ValueId) -> Option<(S
                         (Some(Abs::Fresh(p)), "constructor", Some(Abs::Class))
                             if proto == Some(p) => {}
                         (Some(Abs::Fresh(p)), name, _) if proto == Some(p) => {
-                            if name == "__proto__" || name.starts_with("setter:") {
+                            // A getter-only property silently drops writes. Even
+                            // after `this.x = v`, reading x can expose `this`.
+                            if name == "__proto__" || name.contains(':') {
                                 return None;
                             }
                             if matches!(v, Some(Abs::Class | Abs::Fresh(_))) {
@@ -773,7 +775,8 @@ struct BlockCtx<'a> {
 
 impl BlockCtx<'_> {
     /// Whether the value `obj` of kind `kind`, made by `block.ops[at]`, is
-    /// held by nothing once the block ends.
+    /// held by nothing on normal block exit. A mid-block throw takes the
+    /// unwind edge before the free, so that path can still leak.
     fn stays(&self, at: usize, obj: ValueId, kind: &Kind) -> bool {
         let block = self.block;
         // Values that hold it, and places that hold it now.

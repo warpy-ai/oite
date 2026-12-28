@@ -23,7 +23,7 @@ let c = 0;
 for (let i = 0; i < 5; i++) { let m = new Maybe(i); if (m.big) { c = c + 1; } }
 console.log(c);
 
-// Getter on the prototype, name the constructor also sets.
+// The getter and the constructor's own property have different names.
 class Both { constructor(v) { this.v = v; } get w() { return this.v * 2; } }
 let d = 0;
 for (let i = 0; i < 5; i++) { let o = new Both(i); d = d + o.v; }
