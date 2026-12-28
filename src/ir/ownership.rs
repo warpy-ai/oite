@@ -738,6 +738,10 @@ fn free_objects(
                 Place::Local(slot) => local_blocks
                     .get(slot)
                     .is_some_and(|blocks| blocks.len() == 1 && blocks.contains(&b)),
+                // A global still points at the value after the free. That
+                // is safe only because nothing enumerates the globals table:
+                // the only way back to the value is a load by name, and the
+                // rules below rule out every load that could see it.
                 Place::Global(name) => {
                     !name.starts_with(|c: char| c.is_ascii_uppercase())
                         && globals
