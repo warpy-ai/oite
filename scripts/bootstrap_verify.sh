@@ -1,28 +1,13 @@
 #!/bin/bash
-# ============================================================================
-# Bootstrap Verification Script
-# ============================================================================
-# Verifies that the Oite compiler can compile itself and produce
-# identical output across multiple generations (the "triple test").
-#
-# Stages:
-#   Stage 0: Rust VM compiles bootstrap → bytecode₀
-#   Stage 1: Bootstrap (via VM) compiles itself → bytecode₁
-#   Stage 2: Verify hash(bytecode₀) == hash(bytecode₁)
-#
-# For LLVM native path:
-#   Stage 0: Generate LLVM IR from compiler → llvm₀.ll
-#   Stage 1: Compile llvm₀.ll → native₁
-#   Stage 2: native₁ generates LLVM IR → llvm₁.ll
-#   Stage 3: Verify hash(llvm₀.ll) == hash(llvm₁.ll)
-# ============================================================================
-
-set -e
+# Check the pipeline, run the bootstrap modules on the VM, compare repeated
+# builds of two samples and check the native Fibonacci result against the VM.
+# Neither invocation of the modular compiler builds the compiler itself.
+set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 BUILD_DIR="$PROJECT_ROOT/target/release"
-VERIFY_DIR="/tmp/oite_bootstrap_verify"
+VERIFY_DIR=$(mktemp -d "${TMPDIR:-/tmp}/oite_bootstrap_verify.XXXXXXXX")
 OITE_BIN="$BUILD_DIR/oitec"
 
 # Colors for output
@@ -59,13 +44,22 @@ log_header() {
     echo "=============================================="
 }
 
-compute_hash() {
-    local file="$1"
-    if [[ -f "$file" ]]; then
-        shasum -a 256 "$file" | cut -d' ' -f1
-    else
-        echo "FILE_NOT_FOUND"
+# Ask for separate outputs so a missing second artifact cannot reuse the first.
+verify_repeatable() {
+    local command=$1 source=$2 dir=$3 name=$4 run
+    for run in run1 run2; do
+        mkdir -p "$dir/$run" || return 1
+        if ! "$OITE_BIN" compiler/main.ot "$command" "$source" -o "$dir/$run/$name" \
+                > "$dir/$run/compile.log" 2>&1 || [[ ! -s "$dir/$run/$name" ]]; then
+            log_error "$command failed for $source ($run), see $dir/$run/compile.log"
+            return 1
+        fi
+    done
+    if ! cmp -s "$dir/run1/$name" "$dir/run2/$name"; then
+        log_error "$name differs between runs"
+        return 1
     fi
+    log_success "Two builds of $source produced identical $name"
 }
 
 # ============================================================================
@@ -77,7 +71,6 @@ check_build() {
 
     if [[ ! -f "$OITE_BIN" ]]; then
         log_warn "Oite binary not found, building..."
-        cd "$PROJECT_ROOT"
         cargo build --release
     fi
 
@@ -97,13 +90,12 @@ verify_bytecode_determinism() {
     log_header "Stage 1: Bytecode Determinism Verification"
 
     local stage_dir="$VERIFY_DIR/bytecode"
-    mkdir -p "$stage_dir/run1" "$stage_dir/run2"
+    mkdir -p "$stage_dir" || return 1
 
     log_info "Running bootstrap compiler test suite..."
 
     # Run the existing test suite which verifies hash determinism
-    cd "$PROJECT_ROOT"
-    "$OITE_BIN" tests/test_pipeline.ot 2>&1 | tee "$stage_dir/test_output.log"
+    "$OITE_BIN" tests/test_pipeline.ot 2>&1 | tee "$stage_dir/test_output.log" || return 1
 
     # Check if the test passed
     if grep -q "Hash Match Verification: PASS" "$stage_dir/test_output.log"; then
@@ -116,14 +108,14 @@ verify_bytecode_determinism() {
 }
 
 # ============================================================================
-# Stage 2: Bootstrap Loop Verification
+# Stage 2: Bootstrap Modules on the VM
 # ============================================================================
 
-verify_bootstrap_loop() {
-    log_header "Stage 2: Bootstrap Loop Verification"
+run_bootstrap_modules() {
+    log_header "Stage 2: Bootstrap Modules on the VM"
 
     local stage_dir="$VERIFY_DIR/bootstrap_loop"
-    mkdir -p "$stage_dir"
+    mkdir -p "$stage_dir" || return 1
 
     local BOOTSTRAP_MODULES=(
         "bootstrap/types.ot"
@@ -136,33 +128,32 @@ verify_bootstrap_loop() {
         "bootstrap/pipeline.ot"
     )
 
-    cd "$PROJECT_ROOT"
-
-    log_info "Compiling bootstrap modules individually..."
+    log_info "Running bootstrap modules on the VM..."
 
     local all_passed=true
     local total_bytes=0
 
     for module in "${BOOTSTRAP_MODULES[@]}"; do
-        local basename=$(basename "$module" .ot)
-        local output="$stage_dir/${basename}.bc"
+        local basename
+        basename=$(basename "$module" .ot) || return 1
+        local output="$stage_dir/${basename}.log"
 
-        # Compile using the VM
         if "$OITE_BIN" "$module" > "$output" 2>&1; then
-            local size=$(wc -c < "$output" 2>/dev/null || echo "0")
+            local size
+            size=$(wc -c < "$output") || return 1
             total_bytes=$((total_bytes + size))
             log_info "  $basename: $size bytes"
         else
-            log_error "  Failed to compile $basename"
+            log_error "  Failed to run $basename"
             all_passed=false
         fi
     done
 
     if $all_passed; then
-        log_success "All bootstrap modules compiled successfully"
+        log_success "All bootstrap modules ran successfully"
         log_info "Total: $total_bytes bytes"
     else
-        log_error "Some modules failed to compile"
+        log_error "Some modules failed to run"
         return 1
     fi
 }
@@ -175,13 +166,11 @@ verify_llvm_determinism() {
     log_header "Stage 3: LLVM IR Determinism Verification"
 
     local stage_dir="$VERIFY_DIR/llvm"
-    mkdir -p "$stage_dir/run1" "$stage_dir/run2"
-
-    cd "$PROJECT_ROOT"
+    mkdir -p "$stage_dir" || return 1
 
     # Test file for LLVM IR generation
     local test_source="$stage_dir/test_source.ot"
-    cat > "$test_source" << 'EOF'
+    cat > "$test_source" << 'EOF' || return 1
 function fibonacci(n) {
     if (n <= 1) {
         return n;
@@ -193,62 +182,21 @@ let result = fibonacci(10);
 console.log(result);
 EOF
 
-    log_info "Generating LLVM IR (run 1)..."
-    "$OITE_BIN" compiler/main.ot llvm "$test_source" 2>/dev/null || true
-    if [[ -f "${test_source}.ll" ]]; then
-        mv "${test_source}.ll" "$stage_dir/run1/output.ll"
-    fi
-
-    log_info "Generating LLVM IR (run 2)..."
-    "$OITE_BIN" compiler/main.ot llvm "$test_source" 2>/dev/null || true
-    if [[ -f "${test_source}.ll" ]]; then
-        mv "${test_source}.ll" "$stage_dir/run2/output.ll"
-    fi
-
-    if [[ -f "$stage_dir/run1/output.ll" ]] && [[ -f "$stage_dir/run2/output.ll" ]]; then
-        local hash1=$(compute_hash "$stage_dir/run1/output.ll")
-        local hash2=$(compute_hash "$stage_dir/run2/output.ll")
-
-        log_info "Run 1 hash: $hash1"
-        log_info "Run 2 hash: $hash2"
-
-        if [[ "$hash1" == "$hash2" ]]; then
-            log_success "LLVM IR is deterministic"
-            return 0
-        else
-            log_error "LLVM IR differs between runs"
-            log_info "Diff:"
-            diff "$stage_dir/run1/output.ll" "$stage_dir/run2/output.ll" | head -20
-            return 1
-        fi
-    else
-        log_warn "LLVM IR generation not available or failed"
-        log_info "This is expected if the LLVM backend is not yet complete"
-        return 0
-    fi
+    verify_repeatable llvm "$test_source" "$stage_dir" output.ll
 }
 
 # ============================================================================
-# Stage 4: Native Binary Triple Test
+# Stage 4: Native Fibonacci vs VM
 # ============================================================================
 
-verify_native_triple_test() {
-    log_header "Stage 4: Native Binary Triple Test"
+verify_native_fibonacci() {
+    log_header "Stage 4: Native Fibonacci vs VM"
 
     local stage_dir="$VERIFY_DIR/native"
-    mkdir -p "$stage_dir"
+    mkdir -p "$stage_dir" || return 1
 
-    cd "$PROJECT_ROOT"
-
-    # Check if clang is available
-    if ! command -v clang &> /dev/null; then
-        log_warn "clang not found, skipping native binary verification"
-        return 0
-    fi
-
-    # Test with a simple program
     local test_source="$stage_dir/fib.ot"
-    cat > "$test_source" << 'EOF'
+    cat > "$test_source" << 'EOF' || return 1
 function fib(n) {
     if (n <= 1) { return n; }
     return fib(n - 1) + fib(n - 2);
@@ -256,94 +204,29 @@ function fib(n) {
 console.log(fib(25));
 EOF
 
-    log_info "Generating LLVM IR..."
-    "$OITE_BIN" compiler/main.ot llvm "$test_source" 2>/dev/null || {
-        log_warn "LLVM IR generation failed, skipping native test"
-        return 0
-    }
+    local ll_file="$stage_dir/fib.ll" native_output vm_output
+    "$OITE_BIN" compiler/main.ot llvm "$test_source" -o "$ll_file" || return 1
+    [[ -s "$ll_file" ]] || return 1
+    clang "$ll_file" -lm -o "$stage_dir/fib_native" || return 1
 
-    local ll_file="${test_source}.ll"
-    if [[ ! -f "$ll_file" ]]; then
-        log_warn "No .ll file generated, skipping native test"
-        return 0
-    fi
-
-    log_info "Compiling to native binary..."
-    clang "$ll_file" -o "$stage_dir/fib_native" 2>/dev/null || {
-        log_warn "Clang compilation failed, skipping native execution test"
-        return 0
-    }
-
-    log_info "Running native binary..."
-    local native_output=$("$stage_dir/fib_native" 2>&1 || true)
-
-    log_info "Running via VM..."
-    local vm_output=$("$OITE_BIN" "$test_source" 2>&1 | tail -1 || true)
-
+    native_output=$("$stage_dir/fib_native") || return 1
+    vm_output=$("$OITE_BIN" "$test_source") || return 1
     log_info "Native output: $native_output"
     log_info "VM output: $vm_output"
-
-    # Extract the fibonacci result (should be 75025)
-    if [[ "$native_output" == *"75025"* ]] || [[ "$vm_output" == *"75025"* ]]; then
-        log_success "Fibonacci(25) = 75025 verified"
+    if [[ "$native_output" != 75025 || "$vm_output" != 75025 ]]; then
+        log_error "Expected Fibonacci(25) = 75025 on both backends"
+        return 1
     fi
-
-    return 0
 }
 
 # ============================================================================
-# Stage 5: Self-Compilation Verification
+# Stage 5: Lexer Bytecode Determinism
 # ============================================================================
 
-verify_self_compilation() {
-    log_header "Stage 5: Self-Compilation Verification"
+verify_lexer_determinism() {
+    log_header "Stage 5: Lexer Bytecode Determinism"
 
-    local stage_dir="$VERIFY_DIR/self_compile"
-    mkdir -p "$stage_dir/gen0" "$stage_dir/gen1"
-
-    cd "$PROJECT_ROOT"
-
-    log_info "Verifying self-compilation with representative module..."
-
-    # Use bootstrap/lexer.ot as representative test (368 lines)
-    # This proves the compiler can compile bootstrap code, which is the key verification
-    # Full combined compilation (~5000 lines) is too slow for CI due to VM interpretation overhead
-    local test_source="bootstrap/lexer.ot"
-    local output_bc="$stage_dir/lexer.bc"
-
-    # Generation 0: Compile with self-hosted compiler
-    log_info "Generation 0: Compiling $test_source..."
-    "$OITE_BIN" compiler/main.ot build "$test_source" -o "$output_bc" 2>&1 | tee "$stage_dir/gen0/compile.log" || true
-
-    if [[ -f "$output_bc" ]]; then
-        cp "$output_bc" "$stage_dir/gen0/lexer.bc"
-        local hash0=$(compute_hash "$stage_dir/gen0/lexer.bc")
-        log_info "Generation 0 bytecode hash: $hash0"
-
-        # Generation 1: Re-compile to verify determinism
-        log_info "Generation 1: Re-compiling $test_source..."
-        "$OITE_BIN" compiler/main.ot build "$test_source" -o "$output_bc" 2>&1 | tee "$stage_dir/gen1/compile.log" || true
-
-        if [[ -f "$output_bc" ]]; then
-            cp "$output_bc" "$stage_dir/gen1/lexer.bc"
-            local hash1=$(compute_hash "$stage_dir/gen1/lexer.bc")
-            log_info "Generation 1 bytecode hash: $hash1"
-
-            if [[ "$hash0" == "$hash1" ]]; then
-                log_success "Self-compilation produces identical output!"
-                log_success "Bootstrap verification PASSED"
-                return 0
-            else
-                log_error "Hash mismatch between generations"
-                return 1
-            fi
-        fi
-    fi
-
-    log_warn "Bytecode generation not available, running VM-level verification..."
-
-    # Fall back to VM-level verification via the test suite
-    return 0
+    verify_repeatable build bootstrap/lexer.ot "$VERIFY_DIR/lexer" lexer.bc
 }
 
 # ============================================================================
@@ -351,23 +234,29 @@ verify_self_compilation() {
 # ============================================================================
 
 generate_report() {
-    log_header "Bootstrap Verification Summary"
+    log_header "Verification Summary"
 
-    local report_file="$VERIFY_DIR/report.txt"
-
-    cat > "$report_file" << EOF
-Bootstrap Verification Report
-Generated: $(date)
-Project: $PROJECT_ROOT
-
-Verification Results:
-EOF
+    local all_passed=true result
+    for result in "$@"; do
+        if [[ "$result" == *": SKIP"* ]]; then
+            log_warn "$result"
+        elif [[ "$result" == *"PASS"* ]]; then
+            log_success "$result"
+        else
+            log_error "$result"
+            all_passed=false
+        fi
+    done
 
     echo ""
-    echo "Results saved to: $report_file"
-    echo ""
-    echo "Verification directory: $VERIFY_DIR"
-    echo ""
+
+    if $all_passed; then
+        log_success "All executed bootstrap checks passed"
+        exit 0
+    else
+        log_error "Some verification stages failed"
+        exit 1
+    fi
 }
 
 # ============================================================================
@@ -378,10 +267,7 @@ main() {
     log_header "Oite Bootstrap Verification"
     echo "Project: $PROJECT_ROOT"
     echo "Output: $VERIFY_DIR"
-
-    # Clean previous run
-    rm -rf "$VERIFY_DIR"
-    mkdir -p "$VERIFY_DIR"
+    cd "$PROJECT_ROOT"
 
     local results=()
 
@@ -394,10 +280,10 @@ main() {
         results+=("Bytecode Determinism: FAIL")
     fi
 
-    if verify_bootstrap_loop; then
-        results+=("Bootstrap Loop: PASS")
+    if run_bootstrap_modules; then
+        results+=("Bootstrap modules on the VM: PASS")
     else
-        results+=("Bootstrap Loop: FAIL")
+        results+=("Bootstrap modules on the VM: FAIL")
     fi
 
     if verify_llvm_determinism; then
@@ -406,43 +292,21 @@ main() {
         results+=("LLVM IR Determinism: FAIL")
     fi
 
-    if verify_native_triple_test; then
-        results+=("Native Triple Test: PASS")
+    if ! command -v clang >/dev/null; then
+        results+=("Native Fibonacci: SKIP (clang not found)")
+    elif verify_native_fibonacci; then
+        results+=("Native Fibonacci: PASS")
     else
-        results+=("Native Triple Test: FAIL")
+        results+=("Native Fibonacci: FAIL")
     fi
 
-    if verify_self_compilation; then
-        results+=("Self-Compilation: PASS")
+    if verify_lexer_determinism; then
+        results+=("Lexer bytecode determinism: PASS")
     else
-        results+=("Self-Compilation: FAIL")
+        results+=("Lexer bytecode determinism: FAIL")
     fi
 
-    # Print summary
-    log_header "Verification Summary"
-
-    local all_passed=true
-    for result in "${results[@]}"; do
-        if [[ "$result" == *"PASS"* ]]; then
-            log_success "$result"
-        else
-            log_error "$result"
-            all_passed=false
-        fi
-    done
-
-    echo ""
-
-    if $all_passed; then
-        log_success "All verification stages passed!"
-        echo ""
-        echo "The Oite compiler has achieved bootstrap verification."
-        echo "hash(oite₀) == hash(oite₁) == hash(oite₂)"
-        exit 0
-    else
-        log_error "Some verification stages failed"
-        exit 1
-    fi
+    generate_report "${results[@]}"
 }
 
 # Run main
