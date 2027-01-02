@@ -572,7 +572,7 @@ golden tests in `tests/lang/` cover it.
 | SSA IR + optimizations                      | ✅ Works |
 | Native backends (Cranelift JIT, LLVM AOT)   | ✅ Same language features as the VM; some globals are VM-only (see above) |
 | Language features (classes, async, modules) | 🟡 On every backend; no generators, regular expressions or tagged templates yet |
-| Static type checking                        | 🟡 Warnings; `oitec check` reports errors; generic calls are not checked ([#190](https://github.com/warpy-ai/oite/issues/190)) |
+| Static type checking                        | 🟡 Warnings; `oitec check` reports errors; checks explicit and inferred generic calls |
 | Self-hosting compiler                       | 🟡 Cannot compile its own source yet ([#131](https://github.com/warpy-ai/oite/issues/131)) |
 | Rolls ecosystem (HTTP, TLS, fs)             | 📋 Planned; needs an FFI first ([#132](https://github.com/warpy-ai/oite/issues/132)) |
 

@@ -1,0 +1,13 @@
+// backends: vm jit aot
+// flags: --strict-types
+// A type argument does not prove the kind of a dynamic value.
+function id<T>(value: T): T { return value; }
+function dynamic(value: any): any { return value; }
+console.log(id("valid"));
+console.log(id<number>(2));
+try {
+    let n: number = id<number>(dynamic("wrong"));
+    console.log(n);
+} catch (e) {
+    console.log(e.name);
+}

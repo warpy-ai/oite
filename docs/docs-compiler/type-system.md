@@ -164,20 +164,20 @@ let d: string = double(2);  // OK: no return annotation, so the result is 'any'
 
 ## Generic types
 
-Generic functions, classes and interfaces parse and run, but the checker treats every type parameter as `any`. It ignores type arguments, written or inferred ([#190](https://github.com/warpy-ai/oite/issues/190)):
+The checker applies type arguments to function signatures, class members and interface properties. For a call without explicit type arguments it infers them from the values passed in. It does not use the type of the variable receiving the result.
 
 ```javascript
 function identity<T>(value: T): T {
     return value;
 }
 
-let n: number = identity("hello");          // not reported
-let m: number = identity<string>("hello");  // not reported
+let n: number = identity("hello");          // error, inferred string
+let m: number = identity<string>("hello");  // error, explicit string
 
 interface Container<T> {
     value: T;
 }
-let c: Container<number> = { value: "no" }; // not reported
+let c: Container<number> = { value: "no" }; // error, value must be a number
 ```
 
 ## Type Checking Errors
@@ -207,7 +207,7 @@ let user: { name: string } = { age: 25 };
 |---------|--------|------------|
 | Structural typing | Yes | Yes |
 | Type inference | Expressions only; an unannotated declaration is `any` | Yes |
-| Generics | Parsed, not checked ([#190](https://github.com/warpy-ai/oite/issues/190)) | Yes |
+| Generics | Explicit type arguments and one-way inference | Yes |
 | Union types | Yes | Yes |
 | Intersection types | Planned | Yes |
 | Conditional types | No | Yes |

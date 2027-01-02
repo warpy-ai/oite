@@ -3,7 +3,7 @@
 use std::fmt;
 use std::rc::Rc;
 
-/// A declared interface, class or type alias: an index into the
+/// A declared interface, class, type alias or type parameter: an index into the
 /// checker's declarations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DeclId(pub usize);
@@ -29,7 +29,9 @@ pub enum Ty {
     /// An object type written out: `{ x: number; y?: string }`.
     Object(Rc<ObjTy>),
     /// An interface, a type alias, or an instance of a class.
-    Named(DeclId),
+    Named(DeclId, Rc<[Ty]>),
+    /// Identified by its binding, so two nested declarations of T are distinct.
+    Param(DeclId),
     /// A class itself: what `new` is applied to.
     ClassValue(DeclId),
     Function(Rc<FnTy>),
@@ -76,6 +78,7 @@ pub struct Param {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FnTy {
+    pub type_params: Vec<DeclId>,
     pub params: Vec<Param>,
     pub ret: Ty,
 }
@@ -104,7 +107,11 @@ impl Ty {
     }
 
     pub fn function(params: Vec<Param>, ret: Ty) -> Ty {
-        Ty::Function(Rc::new(FnTy { params, ret }))
+        Ty::Function(Rc::new(FnTy {
+            type_params: Vec::new(),
+            params,
+            ret,
+        }))
     }
 
     /// The union of `types`: nested unions flattened, duplicates removed,
@@ -223,9 +230,27 @@ impl fmt::Display for Show<'_> {
                 }
                 write!(f, "}}")
             }
-            Ty::Named(id) => write!(f, "{}", (self.names)(*id)),
+            Ty::Param(id) => write!(f, "{}", (self.names)(*id)),
+            Ty::Named(id, args) => {
+                write!(f, "{}", (self.names)(*id))?;
+                if !args.is_empty() {
+                    write!(f, "<")?;
+                    for (i, arg) in args.iter().enumerate() {
+                        if i > 0 {
+                            write!(f, ", ")?;
+                        }
+                        write!(f, "{}", show(arg))?;
+                    }
+                    write!(f, ">")?;
+                }
+                Ok(())
+            }
             Ty::ClassValue(id) => write!(f, "typeof {}", (self.names)(*id)),
             Ty::Function(func) => {
+                if !func.type_params.is_empty() {
+                    let names: Vec<_> = func.type_params.iter().map(|p| (self.names)(*p)).collect();
+                    write!(f, "<{}>", names.join(", "))?;
+                }
                 write!(f, "(")?;
                 for (i, p) in func.params.iter().enumerate() {
                     if i > 0 {
@@ -275,7 +300,10 @@ mod tests {
         let names = |_: DeclId| "Point".to_string();
         let show = |ty: &Ty| Show { ty, names: &names }.to_string();
         assert_eq!(show(&Ty::union([Ty::Number, Ty::Null])), "number | null");
-        assert_eq!(show(&Ty::array(Ty::Named(DeclId(0)))), "Point[]");
+        assert_eq!(
+            show(&Ty::array(Ty::Named(DeclId(0), Rc::from([])))),
+            "Point[]"
+        );
         assert_eq!(
             show(&Ty::array(Ty::union([Ty::Number, Ty::String]))),
             "(number | string)[]"

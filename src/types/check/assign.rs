@@ -17,8 +17,12 @@ impl Checker {
         let mut ty = ty.clone();
         for _ in 0..32 {
             match &ty {
-                Ty::Named(id) => match &self.decls[id.0] {
-                    TypeDecl::Alias { ty: target, .. } => ty = target.clone(),
+                Ty::Named(id, args) => match &self.decls[id.0] {
+                    TypeDecl::Alias {
+                        ty: target,
+                        type_params,
+                        ..
+                    } => ty = Subst::new(type_params, args).ty(target),
                     TypeDecl::Pending(_) => return Ty::Any,
                     _ => return ty,
                 },
@@ -62,27 +66,22 @@ impl Checker {
                 obj: (**obj).clone(),
                 closed: true,
             }),
-            Ty::Named(id) => match &self.decls[id.0] {
-                TypeDecl::Interface { obj, .. } => Some(Members {
-                    obj: obj.clone(),
+            Ty::Named(id, args) => match &self.decls[id.0] {
+                TypeDecl::Interface {
+                    obj, type_params, ..
+                } => Some(Members {
+                    obj: Subst::new(type_params, args).obj(obj),
                     closed: true,
                 }),
                 TypeDecl::Class(_) => {
                     // Parents first, so a subclass's member replaces its
                     // parent's.
-                    let mut chain = Vec::new();
-                    let mut cur = Some(*id);
-                    while let Some(c) = cur.and_then(|c| self.class(c)) {
-                        chain.push(c);
-                        cur = c.parent;
-                        if chain.len() > 64 {
-                            break;
-                        }
-                    }
+                    let chain: Vec<_> = self.class_chain(*id, args.clone()).collect();
                     let mut obj = ObjTy::default();
-                    for class in chain.iter().rev() {
+                    for (_, class, args) in chain.into_iter().rev() {
+                        let sub = Subst::new(&class.type_params, &args);
                         for prop in &class.instance.props {
-                            obj.set(prop.clone());
+                            obj.set(sub.prop(prop));
                         }
                     }
                     Some(Members { obj, closed: false })
@@ -119,6 +118,7 @@ impl Checker {
             (Ty::Unknown, _) => false,
             (Ty::Union(members), _) => members.iter().all(|m| self.assignable_at(m, &dst, next)),
             (_, Ty::Union(members)) => members.iter().any(|m| self.assignable_at(&src, m, next)),
+            (Ty::Param(_), _) | (_, Ty::Param(_)) => false,
             (Ty::StrLit(_), Ty::String) => true,
             (Ty::Undefined, Ty::Void) | (Ty::Void, Ty::Undefined) => true,
             (Ty::Array(a), Ty::Array(b)) => self.assignable_at(a, b, next),
@@ -136,10 +136,15 @@ impl Checker {
             (Ty::ClassValue(_), Ty::Function(_)) => true,
             // Class types are nominal: an instance of the class or of a
             // subclass.
-            (Ty::Named(a), Ty::Named(b)) if self.class(*b).is_some() => {
-                self.class(*a).is_some() && self.is_subclass(*a, *b)
-            }
-            (_, Ty::Named(b)) if self.class(*b).is_some() => false,
+            (Ty::Named(a, args), Ty::Named(b, want)) if self.class(*b).is_some() => self
+                .class_chain(*a, args.clone())
+                .find(|(id, _, _)| id == b)
+                .is_some_and(|(_, _, have)| {
+                    have.iter()
+                        .zip(want.iter())
+                        .all(|(x, y)| self.assignable_at(x, y, next))
+                }),
+            (_, Ty::Named(b, _)) if self.class(*b).is_some() => false,
             _ => self.structurally_assignable(&src, &dst, next),
         }
     }
@@ -150,7 +155,7 @@ impl Checker {
         let Some(want) = self.members(dst) else {
             return false;
         };
-        if !matches!(dst, Ty::Object(_) | Ty::Named(_)) {
+        if !matches!(dst, Ty::Object(_) | Ty::Named(..)) {
             return false;
         }
         let Some(have) = self.members(src) else {
@@ -190,6 +195,18 @@ impl Checker {
     /// must be compatible one way or the other, and `a`'s result must do
     /// for `b`'s.
     fn fn_assignable(&self, a: &FnTy, b: &FnTy, depth: usize) -> bool {
+        if !a.type_params.is_empty() {
+            // Compare <T>(x: T) => T with <U>(x: U) => U using the same
+            // bindings, or instantiate it for a concrete function type.
+            let args = if b.type_params.is_empty() {
+                self.infer_args(a, b.params.iter().map(|p| &p.ty))
+            } else if a.type_params.len() == b.type_params.len() {
+                param_types(&b.type_params)
+            } else {
+                return false;
+            };
+            return self.fn_assignable(&Self::instantiate(a, &args), b, depth);
+        }
         let b_takes_any_number = b.params.last().is_some_and(|p| p.rest);
         if a.required() > b.params.len() && !b_takes_any_number {
             return false;

@@ -33,7 +33,7 @@ console.log(fib(35)); // Compiled to native code!
 - **Standalone Binaries** — Self-contained executables with runtime stubs in LLVM IR
 - **Ownership checks** — Using a variable after its value was moved is a compile error ([Memory model](/rolls/memory-model)). Memory is not freed yet ([#123](https://github.com/warpy-ai/oite/issues/123)).
 - **Self-Hosting, in progress** — A compiler written in Oite (`compiler/`). It cannot compile its own source yet ([#131](https://github.com/warpy-ai/oite/issues/131)).
-- **Type Checking** — TypeScript-style annotations, checked by the compiler ([Types](types.md)). Generic calls are not checked yet.
+- **Type Checking** — TypeScript-style annotations, checked by the compiler ([Types](types.md)). The checker uses explicit or inferred type arguments at generic calls.
 - **TypeScript Syntax** — Familiar syntax with full ES6+ and TypeScript features
 - **Classes & Inheritance** — ES6 classes with extends, super(), and private fields
 - **Error Handling** — try/catch/finally with exception propagation

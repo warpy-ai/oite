@@ -55,9 +55,12 @@ impl Checker {
                 let sig = self.arrow_signature(f);
                 // `(x: number) => x * 2` has no declared result, but
                 // its body says what it is.
-                match self.check_arrow(f) {
+                match self.check_arrow(f, &sig) {
                     Some(body) if f.return_type.is_none() && !f.is_async && !f.is_generator => {
-                        Ty::function(sig.params.clone(), body)
+                        Ty::Function(Rc::new(FnTy {
+                            ret: body,
+                            ..(*sig).clone()
+                        }))
                     }
                     _ => Ty::Function(sig),
                 }
@@ -524,7 +527,7 @@ impl Checker {
                 builtins::array_member(&Ty::tuple_element(elems), name).unwrap_or(Ty::Any)
             }
             Ty::ClassValue(id) => self.static_member(*id, name).map_or(Ty::Any, |p| p.ty),
-            Ty::Object(_) | Ty::Named(_) => {
+            Ty::Object(_) | Ty::Named(..) => {
                 let Some(members) = self.members(&object) else {
                     return Ty::Any;
                 };
@@ -595,7 +598,8 @@ impl Checker {
         };
         match self.expand(&callee) {
             Ty::Function(sig) => {
-                let ret = self.check_arguments(&sig, &call.args, call.span);
+                let ret =
+                    self.check_arguments(&sig, &call.args, call.type_args.as_deref(), call.span);
                 match (known, &call.callee) {
                     (false, Callee::Expr(callee)) => {
                         let result = self.chained(callee, ret.clone());
@@ -604,7 +608,13 @@ impl Checker {
                     // The function is the one declared, and what it
                     // returns was checked there.
                     (true, Callee::Expr(callee)) if matches!(callee.as_ref(), Expr::Ident(_)) => {
-                        self.proved(call.span, &ret);
+                        // An instantiated result is a static contract. The
+                        // callee still runs with erased parameters.
+                        if sig.type_params.is_empty() {
+                            self.proved(call.span, &ret);
+                        } else {
+                            self.guard(call.span, &ret);
+                        }
                     }
                     _ => {}
                 }
@@ -640,34 +650,53 @@ impl Checker {
     fn new_expr(&mut self, new: &NewExpr) -> Ty {
         let callee = self.expr(&new.callee);
         let args = new.args.as_deref().unwrap_or(&[]);
-        match callee {
-            Ty::ClassValue(id) => {
-                match self.constructor_of(id) {
-                    Some(sig) => {
-                        self.check_arguments(&sig, args, new.span);
-                    }
-                    None => {
-                        for arg in args {
-                            self.expr(&arg.expr);
-                        }
-                    }
-                }
-                Ty::Named(id)
-            }
-            _ => {
-                for arg in args {
-                    self.expr(&arg.expr);
-                }
-                Ty::Any
-            }
+        if let Ty::ClassValue(id) = callee
+            && let Some(sig) = self.constructor_of(id)
+        {
+            return self.check_arguments(&sig, args, new.type_args.as_deref(), new.span);
         }
+        for arg in args {
+            self.expr(&arg.expr);
+        }
+        Ty::Any
     }
 
     /// Check the arguments of a call against `sig`; the call's type.
-    fn check_arguments(&mut self, sig: &FnTy, args: &[ExprOrSpread], span: Span) -> Ty {
+    fn check_arguments(
+        &mut self,
+        sig: &FnTy,
+        args: &[ExprOrSpread],
+        type_args: Option<&TsTypeParamInstantiation>,
+        span: Span,
+    ) -> Ty {
         let spread_at = args.iter().position(|a| a.spread.is_some());
-        for (i, arg) in args.iter().enumerate() {
-            let found = self.expr(&arg.expr);
+        // Check each expression once, even when its type is also needed for inference.
+        let actual: Vec<_> = args.iter().map(|arg| self.expr(&arg.expr)).collect();
+        let instantiated;
+        let declared = sig;
+        let sig = if sig.type_params.is_empty() {
+            sig
+        } else {
+            let types = if let Some(explicit) = type_args {
+                if explicit.params.len() > sig.type_params.len() {
+                    self.report(
+                        explicit.span,
+                        format!(
+                            "Expected {} type argument{}, but got {}.",
+                            sig.type_params.len(),
+                            if sig.type_params.len() == 1 { "" } else { "s" },
+                            explicit.params.len()
+                        ),
+                    );
+                }
+                self.type_args(Some(explicit))
+            } else {
+                self.infer_args(sig, actual.iter().take(spread_at.unwrap_or(args.len())))
+            };
+            instantiated = Self::instantiate(sig, &types);
+            &instantiated
+        };
+        for (i, (arg, found)) in args.iter().zip(actual).enumerate() {
             // After a spread the positions are not known.
             if spread_at.is_some_and(|s| i >= s) {
                 continue;
@@ -691,7 +720,7 @@ impl Checker {
         let required = sig.required();
         if spread_at.is_none() && args.len() < required {
             // Only parameters with a declared type are a contract.
-            let missing_typed = sig.params[args.len()..required]
+            let missing_typed = declared.params[args.len()..required]
                 .iter()
                 .any(|p| !p.ty.is_dynamic());
             if missing_typed {

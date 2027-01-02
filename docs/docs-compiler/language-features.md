@@ -180,7 +180,7 @@ class MyClass {
 
 ## Type Annotations
 
-Oite checks TypeScript-style type annotations. A variable or parameter with no annotation is `any`. Generic calls are not checked yet ([#190](https://github.com/warpy-ai/oite/issues/190)). See [Types](/types).
+Oite checks TypeScript-style type annotations. A variable or parameter with no annotation is `any`. The checker uses explicit type arguments at generic calls and can infer them from the arguments when omitted. See [Types](/types).
 
 ```javascript
 let x: number = 42;

@@ -1,0 +1,24 @@
+2:17: Type 'string' is not assignable to type 'number'.
+3:17: Type 'string' is not assignable to type 'number'.
+4:12: Argument of type 'string' is not assignable to parameter of type 'number'.
+7:20: Type 'number[]' is not assignable to type 'string[]'.
+9:17: Type 'number' is not assignable to type 'string'.
+10:25: Type 'string' is not assignable to type 'boolean'.
+18:17: Type 'number' is not assignable to type 'string'.
+19:17: Argument of type 'string' is not assignable to parameter of type 'number'.
+20:26: Type 'Box<number>' is not assignable to type 'Box<string>'.
+23:28: Type '{ value: string; }' is not assignable to type 'Container<number>'. Property 'value': type 'string' is not assignable to type 'number'.
+24:21: Type 'number' is not assignable to type 'string'.
+26:43: Type 'T' is not assignable to type 'number'.
+27:37: Type 'number' is not assignable to type 'T'.
+28:43: Type 'T' is not assignable to type 'U'.
+30:22: Type 'string' is not assignable to type 'number'.
+32:1: Expected 1 arguments, but got 0.
+33:3: Expected 1 type argument, but got 2.
+36:25: Type 'number' is not assignable to type 'string'.
+38:27: Type 'number' is not assignable to type 'boolean'.
+40:28: Type 'number | null' is not assignable to type 'string | null'.
+42:28: Type 'string' is not assignable to type 'number'.
+45:25: Type 'number[]' is not assignable to type 'string'.
+48:41: Type 'T' is not assignable to type 'T'. The two type parameters have different declarations.
+50:50: Type 'unknown' is not assignable to type 'number'.

@@ -1,0 +1,5 @@
+// backends: vm jit aot
+// flags: --strict-types
+// #190: the checker rejects this before execution on each backend.
+function id<T>(x: T): T { return x; }
+let n: number = id("s");

@@ -194,7 +194,7 @@ impl Checker {
             "function" => matches!(m, Ty::Function(_) | Ty::ClassValue(_)),
             "object" => matches!(
                 m,
-                Ty::Null | Ty::Array(_) | Ty::Tuple(_) | Ty::Object(_) | Ty::Named(_)
+                Ty::Null | Ty::Array(_) | Ty::Tuple(_) | Ty::Object(_) | Ty::Named(..)
             ),
             _ => false,
         };
@@ -223,7 +223,7 @@ impl Checker {
         let current = self.expr(subject);
         if matches!(current, Ty::Unknown) {
             return Facts {
-                then: Self::fact(subject, Some(Ty::Named(id))),
+                then: Self::fact(subject, Some(Ty::Named(id, Rc::from([])))),
                 otherwise: Vec::new(),
             };
         }
@@ -231,12 +231,12 @@ impl Checker {
             return Facts::default();
         }
         let instance = |m: &Ty| match m {
-            Ty::Named(other) => self.class(*other).is_some() && self.is_subclass(*other, id),
+            Ty::Named(other, _) => self.class(*other).is_some() && self.is_subclass(*other, id),
             _ => false,
         };
         // A class that `id` extends may be an instance of `id` or not.
         let maybe = |m: &Ty| match m {
-            Ty::Named(other) => {
+            Ty::Named(other, _) => {
                 self.class(*other).is_none() || (*other != id && self.is_subclass(id, *other))
             }
             Ty::Any | Ty::Unknown | Ty::Object(_) => true,
@@ -307,7 +307,7 @@ impl Checker {
                 Ty::Array(_)
                     | Ty::Tuple(_)
                     | Ty::Object(_)
-                    | Ty::Named(_)
+                    | Ty::Named(..)
                     | Ty::Function(_)
                     | Ty::ClassValue(_)
             )

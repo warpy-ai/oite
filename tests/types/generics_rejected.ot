@@ -1,0 +1,50 @@
+function id<T>(x: T): T { return x; }
+let a: number = id<string>("s");
+let n: number = id("s");
+id<number>("wrong");
+
+function box<T>(x: T): T[] { return [x]; }
+let xs: string[] = box(1);
+function first<T>(xs: T[]): T { return xs[0]; }
+let s: string = first<number>([1, 2]);
+let inferred: boolean = first(["a", "b"]);
+
+class Box<T> {
+    v: T;
+    constructor(v: T) { this.v = v; }
+    get(): T { return this.v; }
+}
+let b = new Box<number>(1);
+let t: string = b.get();
+new Box<number>("no");
+let wrong: Box<string> = new Box(42);
+
+interface Container<T> { value: T; }
+let c: Container<number> = { value: "no" };
+let field: string = c.value;
+
+function opaque<T>(x: T): number { return x; }
+function fabricate<T>(): T { return 1; }
+function distinct<T, U>(x: T): U { return x; }
+const arrow = <T>(value: T): T => value;
+let length: number = arrow("abc");
+
+id();
+id<number, string>(1);
+type List<T> = T[];
+function head<T>(values: List<T>): T { return values[0]; }
+let fromAlias: string = head([1, 2]);
+function read<T>(x: Container<T>): T { return x.value; }
+let fromRecord: boolean = read({ value: 1 });
+function nullable<T>(x: T | null): T | null { return x; }
+let maybe: string | null = nullable(1);
+function apply<T, U>(fn: (x: T) => U, x: T): U { return fn(x); }
+let fromCallback: number = apply((x: number): string => "a", 2);
+class Child<U> extends Box<U[]> {}
+let sub = new Child<number>([1, 2]);
+let inherited: string = sub.get();
+
+function outer<T>(x: T) {
+    function inner<T>(y: T): T { return x; }
+}
+function useUnknown(x: unknown): number { return id(x); }

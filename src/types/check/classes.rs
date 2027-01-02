@@ -51,13 +51,13 @@ impl Checker {
             let Some(id) = *id else { continue };
             let resolved = match decl {
                 Decl::TsTypeAlias(a) => {
-                    let ty = self.with_type_params(a.type_params.as_deref(), |this| {
-                        this.resolve(&a.type_ann)
-                    });
-                    TypeDecl::Alias {
-                        name: a.id.sym.to_string(),
-                        ty,
-                    }
+                    self.with_type_params(a.type_params.as_deref(), |this, type_params| {
+                        TypeDecl::Alias {
+                            name: a.id.sym.to_string(),
+                            type_params,
+                            ty: this.resolve(&a.type_ann),
+                        }
+                    })
                 }
                 Decl::TsInterface(i) => self.interface(id, i),
                 Decl::Class(c) => {
@@ -93,24 +93,27 @@ impl Checker {
         let name = i.id.sym.to_string();
         let dynamic = TypeDecl::Alias {
             name: name.clone(),
+            type_params: Vec::new(),
             ty: Ty::Any,
         };
-        // An earlier declaration of the same interface in this block.
-        let mut obj = match &self.decls[id.0] {
-            TypeDecl::Interface { obj, .. } => obj.clone(),
-            TypeDecl::Alias { .. } => return dynamic,
-            _ => ObjTy::default(),
-        };
-        let resolved = self.with_type_params(i.type_params.as_deref(), |this| {
+        let resolved = self.with_type_params(i.type_params.as_deref(), |this, type_params| {
+            // An earlier declaration of the same interface in this block.
+            let mut obj = match &this.decls[id.0] {
+                TypeDecl::Interface {
+                    obj,
+                    type_params: old,
+                    ..
+                } => Subst::new(old, &param_types(&type_params)).obj(obj),
+                TypeDecl::Alias { .. } => return None,
+                _ => ObjTy::default(),
+            };
             for parent in &i.extends {
                 let Expr::Ident(ident) = parent.expr.as_ref() else {
                     return None;
                 };
-                let Some(TypeName::Declared(parent_id)) = this.lookup_type(ident.sym.as_ref())
-                else {
-                    return None;
-                };
-                let parent_ty = this.expand(&Ty::Named(parent_id));
+                let parent_id = this.lookup_type(ident.sym.as_ref())?;
+                let args = this.type_args(parent.type_args.as_deref());
+                let parent_ty = this.expand(&Ty::Named(parent_id, args));
                 let members = this.members(&parent_ty)?;
                 if !members.closed {
                     return None;
@@ -129,28 +132,28 @@ impl Checker {
             if own.index.is_some() {
                 obj.index = own.index;
             }
-            Some(obj)
+            Some(TypeDecl::Interface {
+                name,
+                type_params,
+                obj,
+            })
         });
-        match resolved {
-            Some(obj) => TypeDecl::Interface { name, obj },
-            None => dynamic,
-        }
+        resolved.unwrap_or(dynamic)
     }
 
     /// What a class declares: its parent, its fields, accessors and
     /// methods with their types, and its constructor's signature.
     pub(super) fn class_info(&mut self, name: String, class: &Class) -> ClassInfo {
         let parent = match class.super_class.as_deref() {
-            Some(Expr::Ident(ident)) => match self.lookup_type(ident.sym.as_ref()) {
-                Some(TypeName::Declared(id)) => Some(id),
-                _ => None,
-            },
+            Some(Expr::Ident(ident)) => self.lookup_type(ident.sym.as_ref()),
             _ => None,
         };
-        self.with_type_params(class.type_params.as_deref(), |this| {
+        self.with_type_params(class.type_params.as_deref(), |this, type_params| {
             let mut info = ClassInfo {
                 name,
+                type_params,
                 parent,
+                parent_args: this.type_args(class.super_type_params.as_deref()),
                 instance: ObjTy::default(),
                 statics: ObjTy::default(),
                 ctor: None,
@@ -225,6 +228,7 @@ impl Checker {
                             }
                         }
                         info.ctor = Some(Rc::new(FnTy {
+                            type_params: Vec::new(),
                             params,
                             ret: Ty::Any,
                         }));
@@ -238,17 +242,21 @@ impl Checker {
 
     /// The constructor signature `new` on class `id` is checked against:
     /// its own, or the nearest parent's.
-    pub(super) fn constructor_of(&self, id: DeclId) -> Option<Rc<FnTy>> {
-        let mut cur = Some(id);
-        for _ in 0..64 {
-            let class = self.class(cur?)?;
-            if let Some(ctor) = &class.ctor {
-                return Some(ctor.clone());
-            }
-            // A parent the checker cannot see: nothing to check against.
-            cur = Some(class.parent?);
-        }
-        None
+    pub(super) fn constructor_of(&self, id: DeclId) -> Option<FnTy> {
+        let type_params = self.class(id)?.type_params.clone();
+        let args = param_types(&type_params);
+        let params = self
+            .class_chain(id, args.clone())
+            .find_map(|(_, class, args)| {
+                let ctor = class.ctor.as_ref()?;
+                Some(Subst::new(&class.type_params, &args).params(&ctor.params))
+            })
+            .unwrap_or_default();
+        Some(FnTy {
+            type_params,
+            params,
+            ret: Ty::Named(id, args),
+        })
     }
 
     /// The static member `name` of class `id`, looking through its
@@ -269,11 +277,11 @@ impl Checker {
     /// declared types, and each method and the constructor as functions
     /// whose `this` is an instance.
     pub(super) fn check_class(&mut self, id: Option<DeclId>, class: &Class) {
-        let this = id.map_or(Ty::Any, Ty::Named);
         if let Some(parent) = &class.super_class {
             self.expr(parent);
         }
-        self.with_type_params(class.type_params.as_deref(), |checker| {
+        self.with_type_params(class.type_params.as_deref(), |checker, type_params| {
+            let this = id.map_or(Ty::Any, |id| Ty::Named(id, param_types(&type_params)));
             for member in &class.body {
                 match member {
                     ClassMember::ClassProp(p) => {

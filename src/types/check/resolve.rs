@@ -54,11 +54,16 @@ impl Checker {
             TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsIntersectionType(i)) => {
                 self.unsupported(i.span, "intersection types")
             }
-            TsType::TsFnOrConstructorType(TsFnOrConstructorType::TsFnType(f)) => {
-                let params = f.params.iter().map(|p| self.fn_type_param(p)).collect();
-                let ret = self.resolve(&f.type_ann.type_ann);
-                Ty::function(params, ret)
-            }
+            TsType::TsFnOrConstructorType(TsFnOrConstructorType::TsFnType(f)) => self
+                .with_type_params(f.type_params.as_deref(), |this, type_params| {
+                    let params = f.params.iter().map(|p| this.fn_type_param(p)).collect();
+                    let ret = this.resolve(&f.type_ann.type_ann);
+                    Ty::Function(Rc::new(FnTy {
+                        type_params,
+                        params,
+                        ret,
+                    }))
+                }),
             TsType::TsTypeOperator(op) if op.op == TsTypeOperatorOp::ReadOnly => {
                 self.resolve(&op.type_ann)
             }
@@ -116,10 +121,11 @@ impl Checker {
             .as_ref()
             .map(|p| p.params.iter().map(|t| t.as_ref()).collect())
             .unwrap_or_default();
-        match self.lookup_type(name) {
-            Some(TypeName::Param) => return Ty::Any,
-            Some(TypeName::Declared(id)) => return Ty::Named(id),
-            None => {}
+        if let Some(id) = self.lookup_type(name) {
+            return match self.decls[id.0] {
+                TypeDecl::Param(_) => Ty::Param(id),
+                _ => Ty::Named(id, self.type_args(r.type_params.as_deref())),
+            };
         }
         match (name, args.as_slice()) {
             ("Array" | "ReadonlyArray", [elem]) => Ty::array(self.resolve(elem)),
@@ -157,11 +163,19 @@ impl Checker {
                 }
                 TsTypeElement::TsMethodSignature(m) => {
                     let name = prop_key_name(&m.key, m.computed)?;
-                    let params = m.params.iter().map(|p| self.fn_type_param(p)).collect();
-                    let ret = self.annotation(m.type_ann.as_deref());
+                    let ty =
+                        self.with_type_params(m.type_params.as_deref(), |this, type_params| {
+                            let params = m.params.iter().map(|p| this.fn_type_param(p)).collect();
+                            let ret = this.annotation(m.type_ann.as_deref());
+                            Ty::Function(Rc::new(FnTy {
+                                type_params,
+                                params,
+                                ret,
+                            }))
+                        });
                     obj.set(Prop {
                         name,
-                        ty: Ty::function(params, ret),
+                        ty,
                         optional: m.optional,
                     });
                 }
@@ -266,43 +280,73 @@ impl Checker {
     /// The signature of a function. The return type of an `async` or
     /// generator function is not modelled: it is `any`.
     pub(super) fn signature(&mut self, f: &Function) -> Rc<FnTy> {
-        self.with_type_params(f.type_params.as_deref(), |this| {
+        self.with_type_params(f.type_params.as_deref(), |this, type_params| {
             let params = f.params.iter().map(|p| this.param_of(&p.pat)).collect();
             let ret = if f.is_async || f.is_generator {
                 Ty::Any
             } else {
                 this.annotation(f.return_type.as_deref())
             };
-            Rc::new(FnTy { params, ret })
+            Rc::new(FnTy {
+                type_params,
+                params,
+                ret,
+            })
         })
     }
 
     pub(super) fn arrow_signature(&mut self, f: &ArrowExpr) -> Rc<FnTy> {
-        self.with_type_params(f.type_params.as_deref(), |this| {
+        self.with_type_params(f.type_params.as_deref(), |this, type_params| {
             let params = f.params.iter().map(|p| this.param_of(p)).collect();
             let ret = if f.is_async || f.is_generator {
                 Ty::Any
             } else {
                 this.annotation(f.return_type.as_deref())
             };
-            Rc::new(FnTy { params, ret })
+            Rc::new(FnTy {
+                type_params,
+                params,
+                ret,
+            })
         })
     }
 
-    /// Run `f` with the type parameters `params` in scope (as `any`).
+    pub(super) fn type_args(&mut self, args: Option<&TsTypeParamInstantiation>) -> Rc<[Ty]> {
+        args.into_iter()
+            .flat_map(|a| &a.params)
+            .map(|t| self.resolve(t))
+            .collect()
+    }
+
+    /// A signature and its body share bindings. A nested declaration of
+    /// the same name gets its own id.
+    pub(super) fn bind_type_params(&mut self, ids: &[DeclId]) {
+        for &id in ids {
+            let name = self.decl_name(id).to_owned();
+            self.scope().types.insert(name, id);
+        }
+    }
+
     pub(super) fn with_type_params<R>(
         &mut self,
         params: Option<&TsTypeParamDecl>,
-        f: impl FnOnce(&mut Self) -> R,
+        f: impl FnOnce(&mut Self, Vec<DeclId>) -> R,
     ) -> R {
         let Some(params) = params else {
-            return f(self);
+            return f(self, Vec::new());
         };
+        let ids: Vec<_> = params
+            .params
+            .iter()
+            .map(|p| {
+                let id = DeclId(self.decls.len());
+                self.decls.push(TypeDecl::Param(p.name.sym.to_string()));
+                id
+            })
+            .collect();
         self.push_scope();
-        for p in &params.params {
-            self.scope().type_params.insert(p.name.sym.to_string());
-        }
-        let result = f(self);
+        self.bind_type_params(&ids);
+        let result = f(self, ids);
         self.scopes.pop();
         result
     }

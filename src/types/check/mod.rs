@@ -14,12 +14,14 @@ mod classes;
 mod expr;
 mod flow;
 mod functions;
+mod generics;
 mod guards;
 mod narrow;
 mod resolve;
 mod stmt;
 pub mod ty;
 
+use generics::{Subst, param_types};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use swc_common::Span;
@@ -39,12 +41,15 @@ pub struct TypeDiag {
 pub(super) enum TypeDecl {
     /// Named, not resolved yet.
     Pending(String),
+    Param(String),
     Alias {
         name: String,
+        type_params: Vec<DeclId>,
         ty: Ty,
     },
     Interface {
         name: String,
+        type_params: Vec<DeclId>,
         obj: ObjTy,
     },
     Class(ClassInfo),
@@ -52,7 +57,9 @@ pub(super) enum TypeDecl {
 
 pub(super) struct ClassInfo {
     pub name: String,
+    pub type_params: Vec<DeclId>,
     pub parent: Option<DeclId>,
+    pub parent_args: Rc<[Ty]>,
     /// Declared fields, accessors and methods of an instance (not the
     /// parent's).
     pub instance: ObjTy,
@@ -77,8 +84,6 @@ struct Var {
 struct Scope {
     vars: HashMap<String, Var>,
     types: HashMap<String, DeclId>,
-    /// Type parameters in scope: they are `any` to the checker.
-    type_params: HashSet<String>,
     /// What control flow has established here about a variable or a
     /// property path (`x`, `x.y`): `Some` narrows it, `None` resets it to
     /// its declared type.
@@ -277,6 +282,7 @@ impl Checker {
     fn decl_name(&self, id: DeclId) -> &str {
         match &self.decls[id.0] {
             TypeDecl::Pending(name)
+            | TypeDecl::Param(name)
             | TypeDecl::Alias { name, .. }
             | TypeDecl::Interface { name, .. } => name,
             TypeDecl::Class(class) => &class.name,
@@ -347,16 +353,11 @@ impl Checker {
         }
     }
 
-    fn lookup_type(&self, name: &str) -> Option<TypeName> {
-        for scope in self.scopes.iter().rev() {
-            if scope.type_params.contains(name) {
-                return Some(TypeName::Param);
-            }
-            if let Some(id) = scope.types.get(name) {
-                return Some(TypeName::Declared(*id));
-            }
-        }
-        None
+    fn lookup_type(&self, name: &str) -> Option<DeclId> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.types.get(name).copied())
     }
 
     fn lookup_var(&self, name: &str) -> Option<&Var> {
@@ -402,10 +403,4 @@ impl Checker {
             .retain(|path, _| path != root && !path.starts_with(&prefix));
         scope.assigned.insert(root.to_string());
     }
-}
-
-pub(super) enum TypeName {
-    /// A type parameter: `any`.
-    Param,
-    Declared(DeclId),
 }
