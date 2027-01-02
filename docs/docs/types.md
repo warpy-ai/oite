@@ -10,8 +10,7 @@ keywords: [performance, types, type checker, inference, unboxed, specialization]
 > **Status:** design agreed. Steps 2, 4, 5 and 6 are done: the checker
 > reports warnings, `oitec check` reports errors, and `--strict-types`
 > adds run-time checks and typed entries. Step 3, which makes the
-> warnings errors by default, is not. Generic calls are not checked yet
-> ([#190](https://github.com/warpy-ai/oite/issues/190)).
+> warnings errors by default, is not.
 > It is phase 3 of [Performance](performance.md). Agreed:
 > annotations are contracts and unannotated code stays dynamic; `null`
 > and `undefined` are not part of other types; `as` is checked; the
@@ -46,10 +45,10 @@ Bun's time; `fib` and `calls` ahead of Bun.
   the syntax tree of every file before code generation. `let s: string =
   42` is a warning on `oitec build`, `oitec jit` and a plain run, and an
   error on `oitec check`. Section 4 lists what it checks.
-- **Generic calls are not checked.** A type parameter is `any`, so `let
-  n: number = id("s")` and `let a: number = g<string>("s")` pass `oitec
-  check` with no output
-  ([#190](https://github.com/warpy-ai/oite/issues/190)).
+- **Generic calls use written or inferred arguments.** Given
+  `function id<T>(x: T): T { return x; }`, both `id("s")` and
+  `id<string>("s")` return a string. Assigning either result to a
+  `number` is a type error.
 - **Run-time checks are opt-in.** `--strict-types` makes the checker's
   findings errors and checks values where dynamic code meets typed code
   (section 3). Without it, a wrong value runs.
@@ -98,7 +97,7 @@ First version:
 | Unions | `A \| B`, narrowed by `typeof`, `=== null`, `instanceof`, truthiness. |
 | Optional | `x?: T` is `T \| undefined`. |
 | Type aliases, enums | Enums already exist at run time. |
-| Generics | Not checked yet: a type parameter is `any` to the checker ([#190](https://github.com/warpy-ai/oite/issues/190)). Erased to `any` in compiled code in the first version. |
+| Generics | Explicit type arguments and one-way inference at calls. Type parameters are erased in compiled code. |
 
 Not in the first version: intersections, conditional and mapped types,
 overloads, tuples. They are reported as "not supported yet", not silently
@@ -228,12 +227,22 @@ A module sees the types of what it imports from another module of the
 program: functions, classes, constants, namespaces (`import * as`), and
 interfaces and aliases imported with `import type`.
 
+At a generic call, the checker substitutes explicit type arguments in
+the parameters and result. Otherwise the first known argument type for
+each parameter supplies it, including inside arrays and object members.
+Later arguments are checked against that choice. The destination of the
+call never drives inference. An uninferred parameter falls back to `any`.
+Inside the body, each type parameter is distinct. Returning `x: T` as
+`T` is valid, but returning it as `number` requires more information.
+
+`Container<number>` uses `number` for properties declared with the
+interface's type parameter. In `let b = new Box<number>(1)`, reads
+of `b` keep the instantiation until reassignment. This does not impose
+a permanent type on an unannotated variable.
+
 Not yet, each a follow-up:
 
-- **Generics are not checked.** A type parameter is `any`, in a
-  function, a class and an interface. A type argument, written or
-  inferred, is ignored: `let n: number = id("s")` passes
-  ([#190](https://github.com/warpy-ai/oite/issues/190)).
+- **Generic constraints and default type arguments** are not modelled.
 - **A property that a type does not declare is `any`**, not an error.
 - **An array literal is accepted as a tuple** when each element could be
   one of the tuple's elements, whatever its position: `[1, 2]` passes as

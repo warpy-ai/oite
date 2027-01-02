@@ -1,0 +1,1 @@
+generic_call.ot:5:17: type error: Type 'string' is not assignable to type 'number'.

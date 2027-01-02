@@ -26,7 +26,7 @@ Tracking issue for the full gap list: [#136](https://github.com/warpy-ai/oite/is
 | Cranelift JIT (development)               | Same coverage as LLVM AOT, same runtime                                                  |
 | SSA IR + optimizations                    | Working; refuses what the native backends cannot run                                     |
 | VM interpreter (debugging)                | Same features as the native backends, plus its own `require`, `fs`, `JSON`, `fetch`, `process` and `ByteStream` globals |
-| Static type checking                      | Annotations are checked: warnings on a run or build, errors from `oitec check`, run-time checks with `--strict-types` ([Types](types.md)). Generic calls are not checked ([#190](https://github.com/warpy-ai/oite/issues/190)) |
+| Static type checking                      | Annotations are checked: warnings on a run or build, errors from `oitec check`, run-time checks with `--strict-types` ([Types](types.md)). Checks generic calls with explicit or inferred type arguments |
 | Memory reclamation                        | Partial: JIT and AOT free an object literal or array that never leaves its block (or is only lent to a function that reads it); everything else, and everything on the VM, is never freed ([#123](https://github.com/warpy-ai/oite/issues/123)) |
 | Self-hosting compiler                     | Partial: cannot compile its own source yet ([#131](https://github.com/warpy-ai/oite/issues/131))                                        |
 | Source positions in diagnostics           | Syntax, compile and borrow errors: `file:line:col`, the source line and a caret; a use after a move also shows where the value was moved |
@@ -111,7 +111,7 @@ yet. Closing the gap between the two right-hand columns is the main work.
 | Stack overflow                             | `RangeError`                         | `RangeError` (stack-pointer check) |
 | Uncaught exceptions                        | `Uncaught TypeError: ...` and its stack trace on stderr, exit 1 | Same   |
 | String `length`, indexing, `for...of`      | Counts Unicode scalar values: `"😀".length` is 1, JavaScript's is 2 ([Strings](ecmascript-conformance.md#4-strings-count-characters-not-utf-16-code-units)) | Same                              |
-| Type annotations                           | Checked, as warnings; `oitec check` reports errors; `--strict-types` makes them errors and checks values at run time ([Types](types.md)); generic calls are not checked ([#190](https://github.com/warpy-ai/oite/issues/190)) | -                                 |
+| Type annotations                           | Checked, as warnings; `oitec check` reports errors; `--strict-types` makes them errors and checks values at run time ([Types](types.md)); checks explicit and inferred generic calls | -                                 |
 | Ownership / borrow checking                | A use after a move is a compile error, in top-level code only; nothing is copied; see the [Memory model](/rolls/memory-model) for what is freed | -                          |
 
 ### Compilers
@@ -195,7 +195,7 @@ Oite Core is like "C without libc" — minimal and self-contained. These feature
 Correctness comes before new surface area (see [#136](https://github.com/warpy-ai/oite/issues/136)):
 
 1. **Language correctness**: callback methods (`map`, `filter`, ...), top-level `await`
-2. **Compiler infrastructure**: type errors by default, generic calls ([#190](https://github.com/warpy-ai/oite/issues/190))
+2. **Compiler infrastructure**: type errors by default
 3. **Foundations**: language specification ([#135](https://github.com/warpy-ai/oite/issues/135)), memory reclamation ([#123](https://github.com/warpy-ai/oite/issues/123)), FFI ([#132](https://github.com/warpy-ai/oite/issues/132))
 4. **Rolls, Unroll, tooling**: after the above
 

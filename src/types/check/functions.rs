@@ -30,11 +30,16 @@ impl Checker {
         self.report(span, message);
     }
 
-    /// For two object types that are not assignable: the first property
-    /// that is the reason.
+    /// Explain a mismatch between shadowed parameters or object members.
     fn mismatch(&self, src: &Ty, dst: &Ty) -> Option<String> {
         let (src, dst) = (self.expand(src), self.expand(dst));
-        if !matches!(dst, Ty::Object(_) | Ty::Named(_)) || self.class_of(&dst).is_some() {
+        if let (Ty::Param(a), Ty::Param(b)) = (&src, &dst)
+            && a != b
+            && self.decl_name(*a) == self.decl_name(*b)
+        {
+            return Some("The two type parameters have different declarations.".to_string());
+        }
+        if !matches!(dst, Ty::Object(_) | Ty::Named(..)) || self.class_of(&dst).is_some() {
             return None;
         }
         let have = self.members(&src)?;
@@ -67,7 +72,7 @@ impl Checker {
     /// The class `ty` is an instance of, if it is a class type.
     fn class_of(&self, ty: &Ty) -> Option<DeclId> {
         match ty {
-            Ty::Named(id) if self.class(*id).is_some() => Some(*id),
+            Ty::Named(id, _) if self.class(*id).is_some() => Some(*id),
             _ => None,
         }
     }
@@ -162,11 +167,7 @@ impl Checker {
         let sig = self.signature(f);
         let Some(body) = &f.body else { return };
         self.push_function_scope();
-        if let Some(params) = &f.type_params {
-            for p in &params.params {
-                self.scope().type_params.insert(p.name.sym.to_string());
-            }
-        }
+        self.bind_type_params(&sig.type_params);
         for (p, param) in f.params.iter().zip(&sig.params) {
             self.declare_param(&p.pat, param);
         }
@@ -185,15 +186,10 @@ impl Checker {
 
     /// Check the body of an arrow function. `this` is the enclosing one.
     /// Returns the type of the body when it is an expression.
-    pub(super) fn check_arrow(&mut self, f: &ArrowExpr) -> Option<Ty> {
-        let sig = self.arrow_signature(f);
+    pub(super) fn check_arrow(&mut self, f: &ArrowExpr, sig: &FnTy) -> Option<Ty> {
         let this = self.fns.last().map_or(Ty::Any, |ctx| ctx.this.clone());
         self.push_function_scope();
-        if let Some(params) = &f.type_params {
-            for p in &params.params {
-                self.scope().type_params.insert(p.name.sym.to_string());
-            }
-        }
+        self.bind_type_params(&sig.type_params);
         for (pat, param) in f.params.iter().zip(&sig.params) {
             self.declare_param(pat, param);
         }

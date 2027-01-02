@@ -33,7 +33,7 @@ impl Checker {
             return None;
         }
         match self.expand(ty) {
-            Ty::Any | Ty::Unknown | Ty::Never | Ty::Void => None,
+            Ty::Any | Ty::Unknown | Ty::Never | Ty::Void | Ty::Param(_) => None,
             Ty::Number => Some(Kind::Number.bit()),
             Ty::String | Ty::StrLit(_) => Some(Kind::String.bit()),
             Ty::Boolean => Some(Kind::Boolean.bit()),
@@ -41,10 +41,10 @@ impl Checker {
             Ty::Undefined => Some(Kind::Undefined.bit()),
             Ty::Array(_) | Ty::Tuple(_) => Some(Kind::Array.bit()),
             Ty::Function(_) | Ty::ClassValue(_) => Some(Kind::Function.bit()),
-            Ty::Named(id) if self.class(id).is_some() => Some(Kind::Object.bit()),
+            Ty::Named(id, _) if self.class(id).is_some() => Some(Kind::Object.bit()),
             // An object type is structural: an array or a function may
             // have the properties it asks for.
-            Ty::Object(_) | Ty::Named(_) => Some(OBJECTS),
+            Ty::Object(_) | Ty::Named(..) => Some(OBJECTS),
             Ty::Union(members) => {
                 let mut all = 0;
                 for m in members.iter() {

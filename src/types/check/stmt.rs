@@ -336,11 +336,20 @@ impl Checker {
                         // No annotation: the variable is dynamic. A
                         // constant bound to a function, a class or a
                         // primitive literal is known for what it is.
-                        let ty = match found {
-                            Some((ty, init)) if konst && is_fixed(init) => ty.widened(),
-                            _ => Ty::Any,
-                        };
-                        self.declare(name, ty, konst);
+                        match found {
+                            Some((ty, init)) if konst && is_fixed(init) => {
+                                self.declare(name, ty.widened(), konst)
+                            }
+                            // Keep the arguments of new Box<number>(1) for
+                            // subsequent member reads, until reassignment.
+                            Some((Ty::Named(id, args), init))
+                                if !args.is_empty() && matches!(init.as_ref(), Expr::New(_)) =>
+                            {
+                                self.declare(name, Ty::Any, konst);
+                                self.narrow(name, Ty::Named(id, args));
+                            }
+                            _ => self.declare(name, Ty::Any, konst),
+                        }
                     }
                 }
             }
@@ -378,7 +387,7 @@ impl Checker {
             Ty::Array(_)
             | Ty::Tuple(_)
             | Ty::Object(_)
-            | Ty::Named(_)
+            | Ty::Named(..)
             | Ty::ClassValue(_)
             | Ty::Function(_) => true,
             Ty::Union(members) => members.iter().all(|m| self.is_object(m)),

@@ -21,7 +21,7 @@ where they say ✅ without a golden test behind them, trust the status page.
 | SSA IR + optimizations                    | 🟡 Works; refuses what the native backends cannot run (`require`) |
 | Native backends (Cranelift JIT, LLVM AOT) | 🟡 Same language features as the VM; see the status page |
 | Language features                         | 🟡 On every backend; no generators, regular expressions or tagged templates yet |
-| Static type checking                      | 🟡 Annotations checked as warnings; `oitec check` errors; generic calls unchecked ([#190](https://github.com/warpy-ai/oite/issues/190)) |
+| Static type checking                      | 🟡 Annotations checked as warnings; `oitec check` errors; checks explicit and inferred generic calls |
 | Self-hosting compiler                     | 🟡 Cannot compile its own source yet ([#131](https://github.com/warpy-ai/oite/issues/131))         |
 
 ---
@@ -147,7 +147,7 @@ Full TypeScript-style language with ownership semantics.
 - Type annotations: `let x: number`, `function add(a: number): number`,
   checked as warnings (`oitec check` reports errors); see `docs/docs/types.md`
 - Ownership: `Ref<T>`, `MutRef<T>`, move semantics
-- Generics: parsed; a type parameter is `any` to the checker
+- Generics use written type arguments or infer them from the call. Compiled code erases type parameters.
 
 #### Control Flow
 

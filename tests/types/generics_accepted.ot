@@ -1,0 +1,43 @@
+function id<T>(x: T): T { return x; }
+let a: string = id<string>("s");
+let n: number = id(42);
+function box<T>(x: T): T[] { return [x]; }
+let xs: string[] = box("s");
+function first<T>(xs: T[]): T { return xs[0]; }
+let s: number = first<number>([1, 2]);
+let inferred: string = first(["a", "b"]);
+
+class Box<T> {
+    v: T;
+    constructor(v: T) { this.v = v; }
+    get(): T { return this.v; }
+}
+let b = new Box<number>(1);
+let t: number = b.get();
+let text: Box<string> = new Box("s");
+let value: string = text.v;
+
+interface Container<T> { value: T; }
+let c: Container<number> = { value: 1 };
+let field: number = c.value;
+
+function forward<T>(x: T): T {
+    let same: T = id(x);
+    let dynamic: any = x;
+    let unknownValue: unknown = x;
+    return same;
+}
+const arrow = <T>(x: T): T => x;
+let ok: string = arrow("abc");
+
+const same: <U>(x: U) => U = id;
+let simple: (n: number) => number = id;
+let exact: string = same("s");
+let direct: number = simple(1);
+
+class Child<U> extends Box<U[]> {}
+let child: Box<number[]> = new Child<number>([1, 2]);
+let items: number[] = child.get();
+let dynamic = new Box<string>("s");
+dynamic = 1;
+let reassigned: boolean = dynamic;
